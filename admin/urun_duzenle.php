@@ -2,24 +2,27 @@
 <?php
 session_start();
 
-require_once "../config/baglanti.php";
+require_once __DIR__ . "/../config/baglanti.php";
 
+// RESTORAN GİRİŞ KONTROLÜ
 if (!isset($_SESSION["restoran_sahibi_id"], $_SESSION["restoran_id"])) {
     header("Location: restoran_giris.php");
     exit;
 }
 
+// CSRF TOKEN
 if (!isset($_SESSION["csrf_token"])) {
     $_SESSION["csrf_token"] = bin2hex(random_bytes(32));
 }
 
+// ÜRÜN ID
 $id = filter_input(INPUT_GET, "id", FILTER_VALIDATE_INT);
 
 if (!$id || $id < 1) {
     exit("Geçersiz ürün. <a href='urunler.php'>Geri dön</a>");
 }
 
-// Ürünü getir
+// ÜRÜNÜ GETİR
 $sorgu = $db->prepare("
     SELECT id, kategori_id, urun_adi, aciklama, fiyat, fotograf
     FROM urunler
@@ -37,6 +40,7 @@ if (!$urun) {
     exit("Ürün bulunamadı.");
 }
 
+// FORM DEĞERLERİ
 $hata = "";
 
 $urun_adi = $urun["urun_adi"];
@@ -44,20 +48,34 @@ $aciklama = $urun["aciklama"] ?? "";
 $fiyat_girdi = (string)$urun["fiyat"];
 $fotograf = $urun["fotograf"] ?? "";
 
-// URL doğrulama
-function gecerliFotografUrl($url) {
-    if ($url === "") {
-        return true;
+// GÖRSEL HAVUZUNU GETİR
+$gorselSorgu = $db->prepare("
+    SELECT id, gorsel_adi, dosya_yolu
+    FROM gorseller
+    WHERE kaynak_tipi = 'dosya'
+    ORDER BY id DESC
+");
+
+$gorselSorgu->execute();
+$gorseller = $gorselSorgu->fetchAll(PDO::FETCH_ASSOC);
+
+// MEVCUT FOTOĞRAFIN HAVUZDAKİ ID'SİNİ BUL
+$secili_gorsel_id = "";
+
+foreach ($gorseller as $gorsel) {
+    if ($gorsel["dosya_yolu"] === $fotograf) {
+        $secili_gorsel_id = (string)$gorsel["id"];
+        break;
     }
+}
 
-    if (!filter_var($url, FILTER_VALIDATE_URL)) {
-        return false;
-    }
-
-    $parca = parse_url($url);
-
-    return isset($parca["scheme"], $parca["host"])
-        && in_array(strtolower($parca["scheme"]), ["http", "https"], true);
+// İLK AÇILIŞTA SEÇİM
+if ($secili_gorsel_id !== "") {
+    $fotograf_secimi = "id:" . $secili_gorsel_id;
+} elseif ($fotograf !== "") {
+    $fotograf_secimi = "mevcut";
+} else {
+    $fotograf_secimi = "yok";
 }
 
 // ÜRÜN GÜNCELLEME
@@ -69,49 +87,113 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         !is_string($token) ||
         !hash_equals($_SESSION["csrf_token"], $token)
     ) {
-        $hata = "Güvenlik doğrulaması başarısız. Sayfayı yenile.";
+
+        $hata = "Güvenlik doğrulaması başarısız. Sayfayı yenileyin.";
+
     } else {
 
         $urun_adi = trim($_POST["urun_adi"] ?? "");
         $aciklama = trim($_POST["aciklama"] ?? "");
         $fiyat_girdi = str_replace(",", ".", trim($_POST["fiyat"] ?? ""));
-        $fotograf = trim($_POST["fotograf"] ?? "");
+        $fotograf_secimi = $_POST["fotograf_secimi"] ?? "";
 
         if ($urun_adi === "") {
+
             $hata = "Ürün adı boş bırakılamaz.";
+
         } elseif (
             $fiyat_girdi === "" ||
             !is_numeric($fiyat_girdi) ||
             !is_finite((float)$fiyat_girdi) ||
             (float)$fiyat_girdi < 0
         ) {
+
             $hata = "Geçerli bir fiyat gir.";
-        } elseif (strlen($fotograf) > 2048) {
-            $hata = "Fotoğraf bağlantısı çok uzun.";
-        } elseif (!gecerliFotografUrl($fotograf)) {
-            $hata = "Lütfen geçerli bir http veya https fotoğraf bağlantısı gir.";
+
         } else {
 
-            $guncelle = $db->prepare("
-                UPDATE urunler
-                SET urun_adi = ?,
-                    aciklama = ?,
-                    fiyat = ?,
-                    fotograf = ?
-                WHERE id = ? AND restoran_id = ?
-            ");
+            // VARSAYILAN OLARAK MEVCUT FOTOĞRAFI KORU
+            $yeni_fotograf = $fotograf;
 
-            $guncelle->execute([
-                $urun_adi,
-                $aciklama,
-                $fiyat_girdi,
-                $fotograf !== "" ? $fotograf : null,
-                $id,
-                $_SESSION["restoran_id"]
-            ]);
+            if ($fotograf_secimi === "yok") {
 
-            header("Location: kategori_urunleri.php?id=" . (int)$urun["kategori_id"]);
-            exit;
+                // FOTOĞRAFI KALDIR
+                $yeni_fotograf = null;
+
+            } elseif ($fotograf_secimi === "mevcut") {
+
+                // MEVCUT FOTOĞRAF DEĞİŞMEDEN KALIR
+                $yeni_fotograf = $fotograf;
+
+            } elseif (strpos((string)$fotograf_secimi, "id:") === 0) {
+
+                $secilen_id = substr($fotograf_secimi, 3);
+
+                if (
+                    !ctype_digit($secilen_id) ||
+                    (int)$secilen_id < 1
+                ) {
+
+                    $hata = "Geçersiz görsel seçimi.";
+
+                } else {
+
+                    $gorselKontrol = $db->prepare("
+                        SELECT dosya_yolu
+                        FROM gorseller
+                        WHERE id = ?
+                        AND kaynak_tipi = 'dosya'
+                    ");
+
+                    $gorselKontrol->execute([
+                        (int)$secilen_id
+                    ]);
+
+                    $bulunanGorsel = $gorselKontrol->fetch(PDO::FETCH_ASSOC);
+
+                    if (!$bulunanGorsel) {
+
+                        $hata = "Seçilen fotoğraf bulunamadı.";
+
+                    } else {
+
+                        $yeni_fotograf = $bulunanGorsel["dosya_yolu"];
+                    }
+                }
+
+            } else {
+
+                $hata = "Lütfen geçerli bir fotoğraf seçin.";
+            }
+
+            // VERİTABANINI GÜNCELLE
+            if ($hata === "") {
+
+                $guncelle = $db->prepare("
+                    UPDATE urunler
+                    SET urun_adi = ?,
+                        aciklama = ?,
+                        fiyat = ?,
+                        fotograf = ?
+                    WHERE id = ? AND restoran_id = ?
+                ");
+
+                $guncelle->execute([
+                    $urun_adi,
+                    $aciklama,
+                    $fiyat_girdi,
+                    $yeni_fotograf,
+                    $id,
+                    $_SESSION["restoran_id"]
+                ]);
+
+                header(
+                    "Location: kategori_urunleri.php?id=" .
+                    (int)$urun["kategori_id"]
+                );
+
+                exit;
+            }
         }
     }
 }
@@ -119,13 +201,16 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
 <!DOCTYPE html>
 <html lang="tr">
+
 <head>
+
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 
 <title>Ürün Güncelle</title>
 
 <style>
+
 * {
     box-sizing: border-box;
 }
@@ -250,34 +335,90 @@ textarea {
     line-height: 1.6;
 }
 
-.onizleme-alani {
-    margin-top: 18px;
-    padding: 15px;
+.gorsel-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 15px;
+    margin-top: 20px;
+}
+
+.gorsel-kart {
+    position: relative;
+    border: 2px solid #e5ddd5;
     border-radius: 10px;
-    background: #faf6f0;
-    border: 1px solid #eee2d3;
+    padding: 9px;
+    cursor: pointer;
+    transition: .2s;
+    background: #fffdfa;
 }
 
-.onizleme-alani img {
-    display: block;
+.gorsel-kart:hover {
+    border-color: var(--altin);
+}
+
+.gorsel-kart.secili {
+    border-color: var(--bordo);
+    background: #fff8f5;
+    box-shadow: 0 0 0 2px rgba(128,0,32,.08);
+}
+
+.gorsel-kart input {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    width: 19px;
+    height: 19px;
+    accent-color: var(--bordo);
+    z-index: 2;
+}
+
+.gorsel-kart img {
     width: 100%;
-    max-width: 250px;
-    height: 180px;
+    height: 115px;
     object-fit: cover;
+    border-radius: 6px;
+}
+
+.gorsel-kart span {
+    display: block;
+    margin-top: 8px;
+    font-size: 12px;
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+
+.fotograf-secim {
+    padding: 14px 15px;
+    border: 1px solid #eee2d3;
+    background: #faf6f0;
     border-radius: 8px;
-    border: 2px solid var(--altin);
-    margin-top: 10px;
+    margin-top: 15px;
 }
 
-.onizleme-baslik {
-    color: var(--bordo);
-    font-weight: bold;
+.fotograf-secim label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0;
+    cursor: pointer;
 }
 
-.onizleme-hata {
-    color: #a00020;
+.fotograf-secim input {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    accent-color: var(--bordo);
+}
+
+.bilgi-kutusu {
+    padding: 13px 15px;
+    border-radius: 7px;
+    color: #75551f;
+    background: #fff8e9;
+    border-left: 4px solid var(--altin);
     font-size: 13px;
-    margin-top: 10px;
+    line-height: 1.6;
+    margin-top: 15px;
 }
 
 .hata {
@@ -287,6 +428,7 @@ textarea {
     background: #fff0f0;
     border-left: 4px solid var(--bordo);
     font-weight: bold;
+    margin-bottom: 18px;
 }
 
 .kaydet-btn {
@@ -324,6 +466,7 @@ textarea {
 }
 
 @media (max-width: 600px) {
+
     header {
         padding: 25px 20px;
     }
@@ -341,24 +484,32 @@ textarea {
         padding: 20px 16px;
     }
 
-    .onizleme-alani img {
-        max-width: 100%;
+    .gorsel-grid {
+        grid-template-columns: repeat(2, 1fr);
     }
+
 }
+
 </style>
+
 </head>
 
 <body>
 
 <header>
+
     <div class="header-icerik">
+
         <span class="ust-etiket">ÜRÜN YÖNETİMİ</span>
+
         <h1>Ürün Güncelle</h1>
 
         <a href="kategori_urunleri.php?id=<?= (int)$urun["kategori_id"] ?>">
             ← Ürün listesine dön
         </a>
+
     </div>
+
 </header>
 
 <main>
@@ -368,9 +519,11 @@ textarea {
     <h2>Ürün Bilgilerini Düzenle</h2>
 
     <?php if ($hata !== ""): ?>
+
         <p class="hata">
             <?= htmlspecialchars($hata, ENT_QUOTES, "UTF-8") ?>
         </p>
+
     <?php endif; ?>
 
     <form method="POST">
@@ -413,35 +566,86 @@ textarea {
         <h3 class="fotograf-baslik">Ürün Fotoğrafı</h3>
 
         <p class="gorsel-bilgi">
-            İnternette bulduğun yemek fotoğrafının doğrudan bağlantısını
-            buraya yapıştırabilirsin. Bilgisayarına fotoğraf indirmen gerekmez.
+            Ürünün fotoğrafını Görsel Havuzu'na yüklediysen
+            aşağıdan seçebilirsin.
         </p>
 
-        <label for="fotograf">Fotoğraf bağlantısı (URL)</label>
+        <?php if ($fotograf !== ""): ?>
 
-        <input
-            type="url"
-            id="fotograf"
-            name="fotograf"
-            maxlength="2048"
-            placeholder="https://ornek-site.com/yemek-fotografi.jpg"
-            value="<?= htmlspecialchars($fotograf, ENT_QUOTES, "UTF-8") ?>"
-        >
+            <div class="fotograf-secim">
 
-        <div class="onizleme-alani" id="onizlemeAlani" hidden>
-            <span class="onizleme-baslik">Fotoğraf önizlemesi</span>
+                <label>
+                    <input
+                        type="radio"
+                        name="fotograf_secimi"
+                        value="mevcut"
+                        <?= $fotograf_secimi === "mevcut" ? "checked" : "" ?>
+                    >
 
-            <img
-                id="seciliGorsel"
-                src=""
-                alt="Ürün fotoğrafı önizlemesi"
-                hidden
-            >
+                    Mevcut fotoğrafı koru
+                </label>
 
-            <p class="onizleme-hata" id="onizlemeHata" hidden>
-                Fotoğraf yüklenemedi. Bağlantıyı kontrol et.
-            </p>
+            </div>
+
+        <?php endif; ?>
+
+        <div class="fotograf-secim">
+
+            <label>
+                <input
+                    type="radio"
+                    name="fotograf_secimi"
+                    value="yok"
+                    <?= $fotograf_secimi === "yok" ? "checked" : "" ?>
+                >
+
+                Fotoğraf kullanma
+            </label>
+
         </div>
+
+        <?php if (count($gorseller) > 0): ?>
+
+            <div class="gorsel-grid">
+
+                <?php foreach ($gorseller as $gorsel): ?>
+
+                    <?php
+                    $gorsel_degeri = "id:" . $gorsel["id"];
+                    ?>
+
+                    <label class="gorsel-kart <?= $fotograf_secimi === $gorsel_degeri ? "secili" : "" ?>">
+
+                        <input
+                            type="radio"
+                            name="fotograf_secimi"
+                            value="<?= htmlspecialchars($gorsel_degeri, ENT_QUOTES, "UTF-8") ?>"
+                            <?= $fotograf_secimi === $gorsel_degeri ? "checked" : "" ?>
+                        >
+
+                        <img
+                            src="../<?= htmlspecialchars(ltrim($gorsel["dosya_yolu"], "/"), ENT_QUOTES, "UTF-8") ?>"
+                            alt="<?= htmlspecialchars($gorsel["gorsel_adi"], ENT_QUOTES, "UTF-8") ?>"
+                        >
+
+                        <span>
+                            <?= htmlspecialchars($gorsel["gorsel_adi"], ENT_QUOTES, "UTF-8") ?>
+                        </span>
+
+                    </label>
+
+                <?php endforeach; ?>
+
+            </div>
+
+        <?php else: ?>
+
+            <div class="bilgi-kutusu">
+                Henüz Görsel Havuzu'na fotoğraf yüklenmemiş.
+                Önce Görsel Havuzu bölümünden fotoğraf yükleyebilirsin.
+            </div>
+
+        <?php endif; ?>
 
         <button type="submit" class="kaydet-btn">
             Değişiklikleri Kaydet
@@ -461,67 +665,34 @@ textarea {
 </main>
 
 <script>
+
 document.addEventListener("DOMContentLoaded", function () {
 
-    const fotografInput = document.getElementById("fotograf");
-    const onizlemeAlani = document.getElementById("onizlemeAlani");
-    const seciliGorsel = document.getElementById("seciliGorsel");
-    const onizlemeHata = document.getElementById("onizlemeHata");
+    const secimler = document.querySelectorAll(
+        'input[name="fotograf_secimi"]'
+    );
 
-    let sonZamanlayici;
+    function secimiGuncelle() {
 
-    function onizlemeGoster() {
+        document.querySelectorAll(".gorsel-kart").forEach(function (kart) {
 
-        const url = fotografInput.value.trim();
+            const radio = kart.querySelector('input[type="radio"]');
 
-        clearTimeout(sonZamanlayici);
+            kart.classList.toggle("secili", radio.checked);
 
-        if (!url) {
-            onizlemeAlani.hidden = true;
-            seciliGorsel.hidden = true;
-            seciliGorsel.removeAttribute("src");
-            onizlemeHata.hidden = true;
-            return;
-        }
-
-        onizlemeAlani.hidden = false;
-        seciliGorsel.hidden = true;
-        onizlemeHata.hidden = true;
-
-        sonZamanlayici = setTimeout(function () {
-
-            try {
-                const adres = new URL(url);
-
-                if (!["http:", "https:"].includes(adres.protocol)) {
-                    throw new Error("Geçersiz adres");
-                }
-
-                seciliGorsel.onload = function () {
-                    seciliGorsel.hidden = false;
-                    onizlemeHata.hidden = true;
-                };
-
-                seciliGorsel.onerror = function () {
-                    seciliGorsel.hidden = true;
-                    onizlemeHata.hidden = false;
-                };
-
-                seciliGorsel.src = adres.href;
-
-            } catch (error) {
-                seciliGorsel.hidden = true;
-                onizlemeHata.hidden = false;
-            }
-
-        }, 400);
+        });
     }
 
-    fotografInput.addEventListener("input", onizlemeGoster);
+    secimler.forEach(function (radio) {
 
-    onizlemeGoster();
+        radio.addEventListener("change", secimiGuncelle);
+
+    });
+
+    secimiGuncelle();
 
 });
+
 </script>
 
 </body>

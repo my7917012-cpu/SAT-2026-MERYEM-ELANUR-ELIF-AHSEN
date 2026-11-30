@@ -30,4 +30,3 @@ header("Location: sistem_giris.php");
 exit;
 
 ?>
-

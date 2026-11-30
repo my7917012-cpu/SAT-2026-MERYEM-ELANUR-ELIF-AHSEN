@@ -1,10 +1,9 @@
-
 <?php
 session_start();
 
 require_once __DIR__ . '/../config/baglanti.php';
 
-// Admin girişi kontrolü
+// ADMIN GİRİŞ KONTROLÜ
 if (!isset($_SESSION['admin_id'])) {
     header('Location: giris.php');
     exit;
@@ -13,44 +12,74 @@ if (!isset($_SESSION['admin_id'])) {
 $mesaj = '';
 $mesaj_tipi = '';
 
-// CSRF güvenlik anahtarı
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }
 
 $csrf_token = $_SESSION['csrf_token'];
 
-// Görsellerin kaydedileceği klasör
-$klasor = dirname(__DIR__) . '/uploads/gorseller/';
+// GÖRSEL KLASÖRÜ
+$proje_koku = realpath(__DIR__ . DIRECTORY_SEPARATOR . '..');
 
-// Klasör yoksa oluştur
-if (!is_dir($klasor)) {
-    mkdir($klasor, 0755, true);
+if ($proje_koku === false) {
+    $proje_koku = dirname(__DIR__);
 }
 
-// Form işlemleri
+$klasor = $proje_koku
+    . DIRECTORY_SEPARATOR . 'uploads'
+    . DIRECTORY_SEPARATOR . 'gorseller'
+    . DIRECTORY_SEPARATOR;
+
+$klasor_hazir = true;
+
+if (!is_dir($klasor)) {
+
+    if (
+        !@mkdir($klasor, 0755, true) &&
+        !is_dir($klasor)
+    ) {
+        $klasor_hazir = false;
+    }
+}
+
+// FORM İŞLEMLERİ
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+
     $gelen_token = $_POST['csrf_token'] ?? '';
 
-    if (!is_string($gelen_token) ||
-        !hash_equals($_SESSION['csrf_token'], $gelen_token)) {
-        $mesaj = 'Güvenlik kontrolü başarısız. Sayfayı yenileyip tekrar dene.';
+    if (
+        !is_string($gelen_token) ||
+        !hash_equals($_SESSION['csrf_token'], $gelen_token)
+    ) {
+        $mesaj = 'Güvenlik kontrolü başarısız. Sayfayı yenileyin.';
         $mesaj_tipi = 'hata';
+
     } else {
+
         $islem = $_POST['islem'] ?? '';
 
-        // Bilgisayardan görsel yükleme
+        // GÖRSEL YÜKLEME
         if ($islem === 'yukle') {
-            if (
+
+            if (!$klasor_hazir) {
+
+                $mesaj = 'Görsel klasörü oluşturulamadı. Proje klasörünü kontrol edin.';
+                $mesaj_tipi = 'hata';
+
+            } elseif (
                 !isset($_FILES['gorsel']) ||
                 $_FILES['gorsel']['error'] !== UPLOAD_ERR_OK
             ) {
-                $mesaj = 'Görsel yüklenemedi. Bir dosya seçtiğinden emin ol.';
+                $mesaj = 'Lütfen yüklemek için bir görsel seçin.';
                 $mesaj_tipi = 'hata';
+
             } elseif ($_FILES['gorsel']['size'] > 5 * 1024 * 1024) {
+
                 $mesaj = 'Görsel en fazla 5 MB olabilir.';
                 $mesaj_tipi = 'hata';
+
             } else {
+
                 $gecici_dosya = $_FILES['gorsel']['tmp_name'];
                 $bilgi = @getimagesize($gecici_dosya);
 
@@ -68,11 +97,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     !isset($izinli_turler[$mime]) ||
                     !is_uploaded_file($gecici_dosya)
                 ) {
-                    $mesaj = 'Yalnızca JPG, PNG, WEBP veya GIF görseli yükleyebilirsin.';
+                    $mesaj = 'Yalnızca JPG, PNG, WEBP veya GIF yükleyebilirsiniz.';
                     $mesaj_tipi = 'hata';
+
                 } else {
+
                     $uzanti = $izinli_turler[$mime];
                     $yeni_ad = bin2hex(random_bytes(16)) . '.' . $uzanti;
+
                     $hedef = $klasor . $yeni_ad;
                     $kayit_yolu = 'uploads/gorseller/' . $yeni_ad;
 
@@ -88,84 +120,63 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
 
                     try {
+
                         if (move_uploaded_file($gecici_dosya, $hedef)) {
+
                             $sorgu = $db->prepare(
                                 "INSERT INTO gorseller
                                 (gorsel_adi, dosya_yolu, kaynak_tipi)
                                 VALUES (?, ?, 'dosya')"
                             );
 
-                            $sorgu->execute([$gorsel_adi, $kayit_yolu]);
+                            $sorgu->execute([
+                                $gorsel_adi,
+                                $kayit_yolu
+                            ]);
 
-                            $mesaj = 'Görsel başarıyla yüklendi.';
-                            $mesaj_tipi = 'basari';
+                            header('Location: gorsel_havuzu.php?yuklendi=1');
+                            exit;
+
                         } else {
+
                             $mesaj = 'Dosya klasöre kaydedilemedi.';
                             $mesaj_tipi = 'hata';
                         }
+
                     } catch (Throwable $e) {
+
                         if (is_file($hedef)) {
                             unlink($hedef);
                         }
 
-                        $mesaj = 'Görsel kaydedilemedi. Veritabanını kontrol et.';
+                        $mesaj = 'Görsel kaydedilemedi. Veritabanını kontrol edin.';
                         $mesaj_tipi = 'hata';
                     }
                 }
             }
         }
 
-        // İnternet bağlantısından görsel ekleme
-        elseif ($islem === 'internet_ekle') {
-            $adres = trim($_POST['gorsel_url'] ?? '');
-            $ad = trim($_POST['gorsel_adi'] ?? '');
-
-            if (
-                strlen($adres) > 1000 ||
-                !filter_var($adres, FILTER_VALIDATE_URL) ||
-                !in_array(
-                    strtolower((string) parse_url($adres, PHP_URL_SCHEME)),
-                    ['http', 'https'],
-                    true
-                )
-            ) {
-                $mesaj = 'Geçerli bir http veya https görsel bağlantısı gir.';
-                $mesaj_tipi = 'hata';
-            } elseif ($ad === '' || strlen($ad) > 255) {
-                $mesaj = 'Görsel adı 1-255 karakter arasında olmalı.';
-                $mesaj_tipi = 'hata';
-            } else {
-                try {
-                    $sorgu = $db->prepare(
-                        "INSERT INTO gorseller
-                        (gorsel_adi, dosya_yolu, kaynak_tipi)
-                        VALUES (?, ?, 'internet')"
-                    );
-
-                    $sorgu->execute([$ad, $adres]);
-
-                    $mesaj = 'İnternet görseli havuza eklendi.';
-                    $mesaj_tipi = 'basari';
-                } catch (Throwable $e) {
-                    $mesaj = 'Görsel eklenemedi. Veritabanını kontrol et.';
-                    $mesaj_tipi = 'hata';
-                }
-            }
-        }
-
-        // Görsel silme
+        // GÖRSEL SİLME
         elseif ($islem === 'sil') {
-            $id = filter_input(INPUT_POST, 'gorsel_id', FILTER_VALIDATE_INT);
+
+            $id = filter_input(
+                INPUT_POST,
+                'gorsel_id',
+                FILTER_VALIDATE_INT
+            );
 
             try {
+
                 if (!$id || $id < 1) {
                     throw new RuntimeException('Geçersiz görsel.');
                 }
 
                 $sorgu = $db->prepare(
                     'SELECT dosya_yolu, kaynak_tipi
-                     FROM gorseller WHERE id = ?'
+                     FROM gorseller
+                     WHERE id = ?'
                 );
+
                 $sorgu->execute([$id]);
                 $gorsel = $sorgu->fetch(PDO::FETCH_ASSOC);
 
@@ -173,27 +184,55 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     throw new RuntimeException('Görsel bulunamadı.');
                 }
 
-                $sil = $db->prepare('DELETE FROM gorseller WHERE id = ?');
-                $sil->execute([$id]);
+                // ÜRÜNDE KULLANILIYOR MU?
+                $kontrol = $db->prepare(
+                    'SELECT COUNT(*)
+                     FROM urunler
+                     WHERE fotograf = ?'
+                );
 
-                // Yalnızca havuzun kendi yüklediği dosyayı sil.
-                if (
-                    $gorsel['kaynak_tipi'] === 'dosya' &&
-                    str_starts_with(
-                        $gorsel['dosya_yolu'],
-                        'uploads/gorseller/'
-                    )
-                ) {
-                    $dosya = dirname(__DIR__) . '/' . $gorsel['dosya_yolu'];
+                $kontrol->execute([$gorsel['dosya_yolu']]);
 
-                    if (is_file($dosya)) {
-                        unlink($dosya);
+                if ((int)$kontrol->fetchColumn() > 0) {
+
+                    $mesaj = 'Bu görsel bir üründe kullanılıyor. Önce üründeki fotoğrafı değiştirin.';
+                    $mesaj_tipi = 'hata';
+
+                } else {
+
+                    $sil = $db->prepare(
+                        'DELETE FROM gorseller WHERE id = ?'
+                    );
+
+                    $sil->execute([$id]);
+
+                    if (
+                        $gorsel['kaynak_tipi'] === 'dosya' &&
+                        strpos(
+                            $gorsel['dosya_yolu'],
+                            'uploads/gorseller/'
+                        ) === 0
+                    ) {
+
+                        $dosya = $proje_koku
+                            . DIRECTORY_SEPARATOR
+                            . str_replace(
+                                '/',
+                                DIRECTORY_SEPARATOR,
+                                $gorsel['dosya_yolu']
+                            );
+
+                        if (is_file($dosya)) {
+                            unlink($dosya);
+                        }
                     }
+
+                    $mesaj = 'Görsel başarıyla silindi.';
+                    $mesaj_tipi = 'basari';
                 }
 
-                $mesaj = 'Görsel havuzdan silindi.';
-                $mesaj_tipi = 'basari';
             } catch (Throwable $e) {
+
                 $mesaj = 'Görsel silinemedi veya bulunamadı.';
                 $mesaj_tipi = 'hata';
             }
@@ -201,340 +240,464 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-// Arama
+// YÜKLEME BİLDİRİMİ
+if (isset($_GET['yuklendi'])) {
+    $mesaj = 'Görsel başarıyla yüklendi.';
+    $mesaj_tipi = 'basari';
+}
+
+// ARAMA
 $arama = trim($_GET['ara'] ?? '');
 
 try {
+
     if ($arama !== '') {
+
         $sorgu = $db->prepare(
             'SELECT * FROM gorseller
              WHERE gorsel_adi LIKE ?
              ORDER BY id DESC'
         );
+
         $sorgu->execute(['%' . $arama . '%']);
+
     } else {
+
         $sorgu = $db->query(
             'SELECT * FROM gorseller ORDER BY id DESC'
         );
     }
 
     $gorseller = $sorgu->fetchAll(PDO::FETCH_ASSOC);
+
 } catch (Throwable $e) {
+
     $gorseller = [];
-    $mesaj = 'Görseller listelenemedi. Önce gorseller tablosunu oluşturmalısın.';
+    $mesaj = 'Görseller listelenemedi. Veritabanını kontrol edin.';
     $mesaj_tipi = 'hata';
 }
 
+// YARDIMCI FONKSİYON
 function h($deger) {
-    return htmlspecialchars((string) $deger, ENT_QUOTES, 'UTF-8');
+    return htmlspecialchars(
+        (string)$deger,
+        ENT_QUOTES,
+        'UTF-8'
+    );
 }
 ?>
+
 <!DOCTYPE html>
 <html lang="tr">
+
 <head>
+
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Görsel Havuzu - Restoran QR</title>
+
+    <title>Görsel Havuzu | Restoran QR</title>
 
     <style>
+
         * {
             box-sizing: border-box;
+            margin: 0;
+            padding: 0;
         }
 
         body {
-            margin: 0;
-            padding: 25px;
             font-family: Arial, sans-serif;
-            background: #f4f5f7;
-            color: #292929;
+            background: #f8f4f0;
+            color: #382421;
+            padding: 30px;
         }
 
         .sayfa {
-            max-width: 1150px;
+            max-width: 1200px;
             margin: auto;
         }
 
-        .ust {
+        /* ÜST ALAN */
+
+        .ust-alan {
             display: flex;
-            align-items: center;
             justify-content: space-between;
+            align-items: center;
+            gap: 15px;
             flex-wrap: wrap;
-            gap: 12px;
-            margin-bottom: 25px;
+            margin-bottom: 28px;
         }
 
         h1 {
-            margin: 0 0 8px;
-            color: #b71c1c;
+            color: #702f35;
+            font-size: 29px;
+            margin-bottom: 8px;
         }
 
         .alt-yazi {
-            color: #666;
-            margin: 0;
+            color: #786b66;
+            font-size: 14px;
         }
 
         .geri {
             display: inline-block;
-            padding: 11px 15px;
-            border-radius: 7px;
-            background: #333;
+            padding: 12px 18px;
+            background: #702f35;
             color: white;
             text-decoration: none;
+            border-radius: 8px;
+            transition: 0.2s;
         }
+
+        .geri:hover {
+            background: #542126;
+        }
+
+        /* KARTLAR */
 
         .kart {
             background: white;
-            border-radius: 12px;
-            padding: 22px;
-            margin-bottom: 22px;
-            box-shadow: 0 3px 12px #0000000d;
+            border-radius: 13px;
+            padding: 25px;
+            margin-bottom: 24px;
+            box-shadow: 0 3px 13px rgba(0,0,0,0.05);
         }
 
         h2 {
-            margin-top: 0;
+            color: #702f35;
             font-size: 21px;
+            margin-bottom: 18px;
         }
 
-        .form-alani {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 22px;
+        /* YÜKLEME ALANI */
+
+        .yukleme-alani {
+            border: 2px dashed #d8c3bc;
+            border-radius: 12px;
+            padding: 35px 20px;
+            text-align: center;
+            background: #fffaf7;
         }
 
-        label {
-            display: block;
-            margin-bottom: 8px;
-            font-weight: bold;
+        .yukleme-simge {
+            font-size: 42px;
+            margin-bottom: 12px;
         }
 
-        input[type="text"],
-        input[type="url"],
+        .yukleme-alani p {
+            color: #786b66;
+            margin-bottom: 18px;
+            line-height: 1.6;
+        }
+
         input[type="file"] {
+            display: block;
             width: 100%;
+            max-width: 450px;
+            margin: 0 auto 18px;
             padding: 12px;
-            border: 1px solid #ccc;
-            border-radius: 7px;
-            margin-bottom: 13px;
+            border: 1px solid #e0d3cd;
+            border-radius: 8px;
             background: white;
         }
 
         button {
-            border: 0;
-            border-radius: 7px;
-            padding: 11px 15px;
+            border: none;
+            border-radius: 8px;
+            padding: 12px 19px;
             cursor: pointer;
+            font-size: 14px;
             font-weight: bold;
+            transition: 0.2s;
         }
 
         .ekle {
-            background: #b71c1c;
+            background: #702f35;
             color: white;
+        }
+
+        .ekle:hover {
+            background: #542126;
         }
 
         .sil {
-            background: #333;
+            background: #a33b3b;
             color: white;
         }
 
+        .sil:hover {
+            background: #852c2c;
+        }
+
+        /* BİLDİRİMLER */
+
         .mesaj {
-            padding: 13px;
-            border-radius: 7px;
-            margin-bottom: 18px;
+            padding: 14px 17px;
+            border-radius: 9px;
+            margin-bottom: 20px;
+            font-size: 14px;
         }
 
         .basari {
-            background: #e4f7e8;
-            color: #176b2c;
+            background: #e5f4e8;
+            color: #276738;
         }
 
         .hata {
-            background: #fde8e8;
-            color: #9d1515;
+            background: #fbe8e6;
+            color: #9b2929;
         }
+
+        /* ARAMA */
 
         .arama {
             display: flex;
             gap: 10px;
+            margin-bottom: 18px;
         }
 
         .arama input {
             flex: 1;
             min-width: 0;
+            padding: 12px 14px;
+            border: 1px solid #e0d3cd;
+            border-radius: 8px;
+            font-size: 14px;
         }
+
+        .arama input:focus {
+            outline: none;
+            border-color: #702f35;
+        }
+
+        .toplam {
+            color: #786b66;
+            font-size: 14px;
+            margin-bottom: 20px;
+        }
+
+        .toplam strong {
+            color: #702f35;
+        }
+
+        /* GÖRSEL GALERİSİ */
 
         .gorsel-grid {
             display: grid;
             grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-            gap: 18px;
+            gap: 20px;
         }
 
         .gorsel-kart {
             overflow: hidden;
-            border: 1px solid #e5e5e5;
-            border-radius: 10px;
+            border: 1px solid #eee2dc;
+            border-radius: 12px;
             background: white;
+            transition: 0.2s;
+        }
+
+        .gorsel-kart:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 6px 18px rgba(0,0,0,0.09);
         }
 
         .gorsel-kart img {
             display: block;
             width: 100%;
-            height: 165px;
+            height: 175px;
             object-fit: cover;
-            background: #eee;
+            background: #f5efeb;
         }
 
         .gorsel-bilgi {
-            padding: 12px;
+            padding: 15px;
         }
 
         .gorsel-adi {
-            overflow-wrap: anywhere;
+            color: #542126;
             font-weight: bold;
-            margin-bottom: 8px;
+            font-size: 15px;
+            overflow-wrap: anywhere;
+            margin-bottom: 10px;
         }
 
         .etiket {
             display: inline-block;
-            padding: 5px 8px;
-            margin-bottom: 10px;
-            border-radius: 5px;
-            background: #eee;
-            color: #444;
+            padding: 6px 9px;
+            border-radius: 6px;
+            background: #f5efeb;
+            color: #786b66;
             font-size: 12px;
+            margin-bottom: 13px;
         }
 
-        .sil-formu {
-            margin-top: 8px;
+        .sil-formu button {
+            width: 100%;
         }
 
         .bos {
-            color: #666;
-            padding: 15px 0;
+            text-align: center;
+            padding: 35px 15px;
+            color: #786b66;
+            background: #fffaf7;
+            border-radius: 10px;
+            line-height: 1.7;
         }
 
-        @media (max-width: 650px) {
-            body {
-                padding: 14px;
-            }
+        @media(max-width: 650px) {
 
-            .form-alani {
-                grid-template-columns: 1fr;
+            body {
+                padding: 15px;
             }
 
             .kart {
-                padding: 16px;
+                padding: 17px;
             }
+
+            h1 {
+                font-size: 24px;
+            }
+
+            .arama {
+                flex-direction: column;
+            }
+
+            .arama button {
+                width: 100%;
+            }
+
+            .gorsel-grid {
+                grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+                gap: 12px;
+            }
+
+            .gorsel-kart img {
+                height: 135px;
+            }
+
         }
+
     </style>
+
 </head>
 
 <body>
+
 <div class="sayfa">
 
-    <div class="ust">
+    <div class="ust-alan">
+
         <div>
             <h1>Görsel Havuzu</h1>
+
             <p class="alt-yazi">
-                Görsellerini yükle, internet bağlantısı ekle ve yönet.
+                Ürünlerinde kullanmak istediğin fotoğrafları buradan yükleyebilir ve yönetebilirsin.
             </p>
         </div>
 
-        <a class="geri" href="panel.php">← Admin Paneline Dön</a>
+        <a href="panel.php" class="geri">
+            ← Admin Paneline Dön
+        </a>
+
     </div>
 
+
     <?php if ($mesaj !== ''): ?>
+
         <div class="mesaj <?= h($mesaj_tipi) ?>">
             <?= h($mesaj) ?>
         </div>
+
     <?php endif; ?>
 
+
+    <!-- GÖRSEL YÜKLEME -->
+
     <div class="kart">
-        <div class="form-alani">
 
-            <div>
-                <h2>Bilgisayardan Görsel Yükle</h2>
+        <h2>Yeni Görsel Yükle</h2>
 
-                <form method="POST" enctype="multipart/form-data">
-                    <input type="hidden" name="csrf_token"
-                           value="<?= h($csrf_token) ?>">
-                    <input type="hidden" name="islem" value="yukle">
+        <div class="yukleme-alani">
 
-                    <label for="gorsel">Görsel dosyası</label>
-                    <input
-                        type="file"
-                        id="gorsel"
-                        name="gorsel"
-                        accept=".jpg,.jpeg,.png,.webp,.gif"
-                        required
-                    >
+            <div class="yukleme-simge">📷</div>
 
-                    <small>JPG, PNG, WEBP veya GIF. En fazla 5 MB.</small>
-                    <br><br>
+            <p>
+                Bilgisayarından bir yemek fotoğrafı seçerek
+                görsel havuzuna ekleyebilirsin.<br>
+                Yalnızca JPG, PNG, WEBP ve GIF dosyaları kabul edilir.
+            </p>
 
-                    <button class="ekle" type="submit">
-                        Görseli Yükle
-                    </button>
-                </form>
-            </div>
+            <form method="POST" enctype="multipart/form-data">
 
-            <div>
-                <h2>İnternetten Görsel Ekle</h2>
+                <input
+                    type="hidden"
+                    name="csrf_token"
+                    value="<?= h($csrf_token) ?>"
+                >
 
-                <form method="POST">
-                    <input type="hidden" name="csrf_token"
-                           value="<?= h($csrf_token) ?>">
-                    <input type="hidden" name="islem"
-                           value="internet_ekle">
+                <input
+                    type="hidden"
+                    name="islem"
+                    value="yukle"
+                >
 
-                    <label for="gorsel_adi">Görsel adı</label>
-                    <input
-                        type="text"
-                        id="gorsel_adi"
-                        name="gorsel_adi"
-                        maxlength="255"
-                        placeholder="Örn. Izgara köfte"
-                        required
-                    >
+                <input
+                    type="file"
+                    name="gorsel"
+                    accept=".jpg,.jpeg,.png,.webp,.gif"
+                    required
+                >
 
-                    <label for="gorsel_url">Görsel bağlantısı</label>
-                    <input
-                        type="url"
-                        id="gorsel_url"
-                        name="gorsel_url"
-                        maxlength="1000"
-                        placeholder="https://ornek.com/gorsel.jpg"
-                        required
-                    >
+                <button type="submit" class="ekle">
+                    + Görseli Yükle
+                </button>
 
-                    <button class="ekle" type="submit">
-                        Bağlantıyı Ekle
-                    </button>
-                </form>
-            </div>
+            </form>
+
+            <small style="display:block; margin-top:14px; color:#786b66;">
+                Maksimum dosya boyutu: 5 MB
+            </small>
 
         </div>
+
     </div>
 
+
+    <!-- GÖRSEL LİSTESİ -->
+
     <div class="kart">
-        <h2>Kaydedilen Görseller</h2>
+
+        <h2>Görsel Galerisi</h2>
 
         <form method="GET" class="arama">
+
             <input
                 type="text"
                 name="ara"
                 placeholder="Görsel adına göre ara..."
                 value="<?= h($arama) ?>"
             >
-            <button class="ekle" type="submit">Ara</button>
+
+            <button type="submit" class="ekle">
+                Ara
+            </button>
+
         </form>
 
-        <p>Toplam bulunan görsel: <strong><?= count($gorseller) ?></strong></p>
+        <p class="toplam">
+            Toplam bulunan görsel:
+            <strong><?= count($gorseller) ?></strong>
+        </p>
+
 
         <?php if (count($gorseller) > 0): ?>
+
             <div class="gorsel-grid">
 
                 <?php foreach ($gorseller as $gorsel): ?>
+
                     <?php
+
                     $yol = $gorsel['dosya_yolu'];
 
                     if ($gorsel['kaynak_tipi'] === 'internet') {
@@ -542,54 +705,89 @@ function h($deger) {
                     } else {
                         $resim_adresi = '../' . ltrim($yol, '/');
                     }
+
                     ?>
 
                     <div class="gorsel-kart">
-                        <a href="<?= h($resim_adresi) ?>"
-                           target="_blank" rel="noopener noreferrer">
+
+                        <a
+                            href="<?= h($resim_adresi) ?>"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                        >
+
                             <img
                                 src="<?= h($resim_adresi) ?>"
                                 alt="<?= h($gorsel['gorsel_adi']) ?>"
                                 loading="lazy"
                             >
+
                         </a>
 
                         <div class="gorsel-bilgi">
+
                             <div class="gorsel-adi">
                                 <?= h($gorsel['gorsel_adi']) ?>
                             </div>
 
                             <span class="etiket">
+
                                 <?= $gorsel['kaynak_tipi'] === 'dosya'
                                     ? 'Bilgisayardan yüklendi'
-                                    : 'İnternet bağlantısı' ?>
+                                    : 'Eski internet görseli' ?>
+
                             </span>
 
-                            <form method="POST" class="sil-formu"
-                                  onsubmit="return confirm('Bu görseli havuzdan silmek istediğine emin misin?');">
+                            <form
+                                method="POST"
+                                class="sil-formu"
+                                onsubmit="return confirm('Bu görseli silmek istediğinize emin misiniz?');"
+                            >
 
-                                <input type="hidden" name="csrf_token"
-                                       value="<?= h($csrf_token) ?>">
-                                <input type="hidden" name="islem" value="sil">
-                                <input type="hidden" name="gorsel_id"
-                                       value="<?= (int) $gorsel['id'] ?>">
+                                <input
+                                    type="hidden"
+                                    name="csrf_token"
+                                    value="<?= h($csrf_token) ?>"
+                                >
 
-                                <button class="sil" type="submit">
+                                <input
+                                    type="hidden"
+                                    name="islem"
+                                    value="sil"
+                                >
+
+                                <input
+                                    type="hidden"
+                                    name="gorsel_id"
+                                    value="<?= (int)$gorsel['id'] ?>"
+                                >
+
+                                <button type="submit" class="sil">
                                     Görseli Sil
                                 </button>
+
                             </form>
+
                         </div>
+
                     </div>
+
                 <?php endforeach; ?>
 
             </div>
+
         <?php else: ?>
-            <p class="bos">
-                Henüz görsel eklenmemiş veya aramana uygun görsel bulunamadı.
-            </p>
+
+            <div class="bos">
+                Henüz görsel bulunmuyor.<br>
+                Yukarıdaki alandan bilgisayarından fotoğraf yükleyebilirsin.
+            </div>
+
         <?php endif; ?>
+
     </div>
 
 </div>
+
 </body>
 </html>
