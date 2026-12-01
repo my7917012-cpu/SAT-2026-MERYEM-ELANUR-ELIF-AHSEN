@@ -1,8 +1,8 @@
-
 <?php
 session_start();
 
 require_once __DIR__ . "/../config/baglanti.php";
+require_once __DIR__ . "/../config/islem_kaydet.php";
 
 // GİRİŞ KONTROLÜ
 if (
@@ -16,14 +16,25 @@ if (
 $mesaj = "";
 $hata = "";
 
+$restoran_id = (int)$_SESSION["restoran_id"];
+
+// CSRF TOKEN OLUŞTUR
+if (
+    !isset($_SESSION["csrf_token"]) ||
+    !is_string($_SESSION["csrf_token"])
+) {
+    $_SESSION["csrf_token"] = bin2hex(random_bytes(32));
+}
+
 // RESTORAN BİLGİLERİNİ GETİR
 $sorgu = $db->prepare("
     SELECT id, restoran_adi, adres, telefon
     FROM restoranlar
     WHERE id = ?
+    LIMIT 1
 ");
 
-$sorgu->execute([$_SESSION["restoran_id"]]);
+$sorgu->execute([$restoran_id]);
 
 $restoran = $sorgu->fetch(PDO::FETCH_ASSOC);
 
@@ -34,63 +45,96 @@ if (!$restoran) {
 // FORM GÖNDERİLDİĞİNDE
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
-    $restoran_adi = trim($_POST["restoran_adi"] ?? "");
-    $adres = trim($_POST["adres"] ?? "");
-    $telefon = trim($_POST["telefon"] ?? "");
+    // CSRF KONTROLÜ
+    $token = $_POST["csrf_token"] ?? "";
 
-    if ($restoran_adi === "") {
-
-        $hata = "Restoran adı boş bırakılamaz.";
+    if (
+        !is_string($token) ||
+        !hash_equals($_SESSION["csrf_token"], $token)
+    ) {
+        $hata = "Güvenlik doğrulaması başarısız. Sayfayı yenileyip tekrar deneyin.";
 
     } else {
 
-        try {
+        $restoran_adi = trim($_POST["restoran_adi"] ?? "");
+        $adres = trim($_POST["adres"] ?? "");
+        $telefon = trim($_POST["telefon"] ?? "");
 
-            $db->beginTransaction();
+        if ($restoran_adi === "") {
 
-            // RESTORAN BİLGİLERİNİ GÜNCELLE
-            $guncelle = $db->prepare("
-                UPDATE restoranlar
-                SET restoran_adi = ?, adres = ?, telefon = ?
-                WHERE id = ?
-            ");
+            $hata = "Restoran adı boş bırakılamaz.";
 
-            $guncelle->execute([
-                $restoran_adi,
-                $adres,
-                $telefon,
-                $_SESSION["restoran_id"]
-            ]);
+        } else {
 
-            // RESTORAN SAHİBİ TABLOSUNDAKİ ADI GÜNCELLE
-            $sahipGuncelle = $db->prepare("
-                UPDATE restoran_sahipleri
-                SET restoran_adi = ?
-                WHERE restoran_id = ?
-            ");
+            try {
 
-            $sahipGuncelle->execute([
-                $restoran_adi,
-                $_SESSION["restoran_id"]
-            ]);
+                $db->beginTransaction();
 
-            $db->commit();
+                // RESTORAN BİLGİLERİNİ GÜNCELLE
+                $guncelle = $db->prepare("
+                    UPDATE restoranlar
+                    SET restoran_adi = ?,
+                        adres = ?,
+                        telefon = ?
+                    WHERE id = ?
+                ");
 
-            $mesaj = "Restoran bilgileriniz başarıyla güncellendi.";
+                $guncelle->execute([
+                    $restoran_adi,
+                    $adres,
+                    $telefon,
+                    $restoran_id
+                ]);
 
-            // GÜNCEL BİLGİLERİ TEKRAR GETİR
-            $sorgu->execute([$_SESSION["restoran_id"]]);
+                // RESTORAN SAHİBİ TABLOSUNDAKİ ADI GÜNCELLE
+                $sahipGuncelle = $db->prepare("
+                    UPDATE restoran_sahipleri
+                    SET restoran_adi = ?
+                    WHERE restoran_id = ?
+                ");
 
-            $restoran = $sorgu->fetch(PDO::FETCH_ASSOC);
+                $sahipGuncelle->execute([
+                    $restoran_adi,
+                    $restoran_id
+                ]);
 
-        } catch (PDOException $e) {
+                $db->commit();
 
-            if ($db->inTransaction()) {
-                $db->rollBack();
+                // İŞLEM KAYDI
+                islemKaydet(
+                    $db,
+                    "Restoran Bilgileri Güncelleme",
+                    "'" . $restoran_adi . "' restoranının bilgileri güncellendi."
+                );
+
+                $mesaj = "Restoran bilgileriniz başarıyla güncellendi.";
+
+                // CSRF TOKEN YENİLE
+                $_SESSION["csrf_token"] = bin2hex(random_bytes(32));
+
+                // GÜNCEL TOKEN İLE FORMU DEVAM ETTİR
+                $sorgu->execute([$restoran_id]);
+
+                $restoran = $sorgu->fetch(PDO::FETCH_ASSOC);
+
+            } catch (PDOException $e) {
+
+                if ($db->inTransaction()) {
+                    $db->rollBack();
+                }
+
+                error_log("Restoran ayarları hatası: " . $e->getMessage());
+
+                $hata = "Bilgiler güncellenirken bir hata oluştu.";
             }
-
-            $hata = "Bilgiler güncellenirken bir hata oluştu.";
         }
+    }
+
+    // HATA DURUMUNDA FORMDAKİ DEĞERLERİ KORU
+    if ($hata !== "") {
+        $restoran["restoran_adi"] = $_POST["restoran_adi"] ?? $restoran["restoran_adi"];
+        $restoran["adres"] = $_POST["adres"] ?? $restoran["adres"];
+        $restoran["telefon"] = $_POST["telefon"] ?? $restoran["telefon"];
     }
 }
 ?>
@@ -358,6 +402,12 @@ button:hover {
         <?php endif; ?>
 
         <form method="POST">
+
+            <input
+                type="hidden"
+                name="csrf_token"
+                value="<?= htmlspecialchars($_SESSION["csrf_token"], ENT_QUOTES, "UTF-8") ?>"
+            >
 
             <div class="form-grup">
 

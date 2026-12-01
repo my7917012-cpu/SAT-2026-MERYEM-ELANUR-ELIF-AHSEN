@@ -1,8 +1,8 @@
-
 <?php
 session_start();
 
 require_once __DIR__ . "/../config/baglanti.php";
+require_once __DIR__ . "/../config/islem_kaydet.php";
 
 // RESTORAN GİRİŞ KONTROLÜ
 if (!isset($_SESSION["restoran_sahibi_id"], $_SESSION["restoran_id"])) {
@@ -186,6 +186,15 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     $id,
                     $_SESSION["restoran_id"]
                 ]);
+
+                // İŞLEM KAYDI
+                islemKaydet(
+                    $db,
+                    "Ürün Güncelleme",
+                    "'" . $urun_adi . "' ürünü güncellendi. Yeni fiyatı: " .
+                    number_format((float)$fiyat_girdi, 2, ",", ".") .
+                    " TL."
+                );
 
                 header(
                     "Location: kategori_urunleri.php?id=" .

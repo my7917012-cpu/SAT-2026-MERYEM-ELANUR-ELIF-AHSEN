@@ -1,8 +1,8 @@
-
 <?php
 session_start();
 
 require_once __DIR__ . "/../config/baglanti.php";
+require_once __DIR__ . "/../config/mail_gonder.php";
 
 $hata = "";
 $basari = "";
@@ -29,24 +29,27 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         $kullanici_adi === "" ||
         $sifre === ""
     ) {
+
         $hata = "Lütfen zorunlu alanların tamamını doldurun.";
 
     } elseif (!filter_var($eposta, FILTER_VALIDATE_EMAIL)) {
+
         $hata = "Lütfen geçerli bir e-posta adresi girin.";
 
-    } elseif (strlen($sifre) < 8) {
-        $hata = "Şifreniz en az 8 karakter olmalıdır.";
+    } elseif (strlen($sifre) < 6) {
+
+        $hata = "Şifreniz en az 6 karakter olmalıdır.";
 
     } else {
 
         try {
 
-            $kontrol = $db->prepare(
-                "SELECT id
-                 FROM restoran_sahipleri
-                 WHERE eposta = ? OR kullanici_adi = ?
-                 LIMIT 1"
-            );
+            $kontrol = $db->prepare("
+                SELECT id
+                FROM restoran_sahipleri
+                WHERE eposta = ? OR kullanici_adi = ?
+                LIMIT 1
+            ");
 
             $kontrol->execute([
                 $eposta,
@@ -59,23 +62,31 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
             } else {
 
+                // Güvenli doğrulama tokenı oluştur.
+                $token = bin2hex(random_bytes(32));
+
+                // Veritabanında tokenın kendisi yerine hashini sakla.
+                $token_hash = hash("sha256", $token);
+
                 $db->beginTransaction();
 
-                $restoranEkle = $db->prepare(
-                    "INSERT INTO restoranlar
-                     (restoran_adi, telefon)
-                     VALUES (?, ?)"
-                );
+                // Restoran kaydı oluştur.
+                $restoranEkle = $db->prepare("
+                    INSERT INTO restoranlar
+                    (restoran_adi, telefon)
+                    VALUES (?, ?)
+                ");
 
                 $restoranEkle->execute([
                     $restoran_adi,
                     $telefon !== "" ? $telefon : null
                 ]);
 
-                $restoran_id = (int) $db->lastInsertId();
+                $restoran_id = (int)$db->lastInsertId();
 
-                $sahipEkle = $db->prepare(
-                    "INSERT INTO restoran_sahipleri
+                // Restoran sahibi kaydı oluştur.
+                $sahipEkle = $db->prepare("
+                    INSERT INTO restoran_sahipleri
                     (
                         ad_soyad,
                         restoran_adi,
@@ -87,8 +98,8 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                         eposta_dogrulandi,
                         onay_durumu
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'beklemede')"
-                );
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'beklemede')
+                ");
 
                 $sahipEkle->execute([
                     $ad_soyad,
@@ -100,16 +111,134 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     $restoran_id
                 ]);
 
+                $sahip_id = (int)$db->lastInsertId();
+
+                // E-posta doğrulama kaydını oluştur.
+                $dogrulamaEkle = $db->prepare("
+                    INSERT INTO restoran_eposta_dogrulama
+                    (
+                        restoran_sahibi_id,
+                        token_hash,
+                        son_kullanma,
+                        kullanildi
+                    )
+                    VALUES (
+                        ?,
+                        ?,
+                        DATE_ADD(NOW(), INTERVAL 24 HOUR),
+                        0
+                    )
+                ");
+
+                $dogrulamaEkle->execute([
+                    $sahip_id,
+                    $token_hash
+                ]);
+
+                // Veritabanı işlemlerini tamamla.
                 $db->commit();
 
-                $basari = "Kaydınız alındı. Hesabınız, yönetici onayı ve e-posta doğrulaması tamamlanana kadar kullanıma açılmayacaktır.";
+                // Doğrulama bağlantısı.
+                $dogrulamaLinki =
+                    "http://localhost/restoran-QR/admin/eposta_dogrula.php?token="
+                    . urlencode($token);
 
-                $ad_soyad = "";
-                $restoran_adi = "";
-                $eposta = "";
-                $kullanici_adi = "";
-                $telefon = "";
+                // E-posta içeriği.
+                $konu = "Restoran QR - E-posta Doğrulama";
+
+                $mesaj = "
+                <!DOCTYPE html>
+                <html lang='tr'>
+                <head>
+                    <meta charset='UTF-8'>
+                    <title>E-posta Doğrulama</title>
+                </head>
+
+                <body style='font-family:Arial,sans-serif;background:#f4eee8;padding:25px;'>
+
+                    <div style='max-width:550px;margin:auto;background:#ffffff;padding:30px;border-radius:12px;border-top:5px solid #c49a58;'>
+
+                        <h2 style='color:#650017;text-align:center;'>
+                            Restoran QR
+                        </h2>
+
+                        <h3 style='color:#650017;'>
+                            Merhaba " . htmlspecialchars($ad_soyad, ENT_QUOTES, "UTF-8") . ",
+                        </h3>
+
+                        <p style='color:#555;line-height:1.7;'>
+                            <strong>" . htmlspecialchars($restoran_adi, ENT_QUOTES, "UTF-8") . "</strong>
+                            restoranı için kayıt işleminiz başarıyla alınmıştır.
+                        </p>
+
+                        <p style='color:#555;line-height:1.7;'>
+                            E-posta adresinizi doğrulamak için aşağıdaki bağlantıya tıklayın.
+                        </p>
+
+                        <div style='text-align:center;margin:30px 0;'>
+
+                            <a
+                                href='" . htmlspecialchars($dogrulamaLinki, ENT_QUOTES, "UTF-8") . "'
+                                style='display:inline-block;background:#650017;color:#ffffff;text-decoration:none;padding:15px 30px;border-radius:7px;font-weight:bold;'
+                            >
+                                E-posta Adresimi Doğrula
+                            </a>
+
+                        </div>
+
+                        <p style='color:#777;font-size:13px;line-height:1.6;'>
+                            Açılan sayfada <strong>E-postamı Onaylıyorum</strong>
+                            butonuna basarak doğrulama işlemini tamamlayabilirsiniz.
+                        </p>
+
+                        <p style='color:#a00020;font-size:13px;'>
+                            Bu bağlantı 24 saat boyunca geçerlidir.
+                        </p>
+
+                        <hr style='border:none;border-top:1px solid #eee;margin:25px 0;'>
+
+                        <p style='color:#999;font-size:12px;text-align:center;'>
+                            Restoran QR Menü Yönetim Sistemi
+                        </p>
+
+                    </div>
+
+                </body>
+                </html>
+                ";
+
+                // E-postayı gönder.
+                $mailGonderildi = mailGonder(
+                    $eposta,
+                    $konu,
+                    $mesaj
+                );
+
+                if ($mailGonderildi) {
+
+                    $basari = "Kaydınız başarıyla alındı! E-posta adresinize doğrulama bağlantısı gönderdik. Lütfen e-postanızı kontrol edin. Hesabınızın açılması için e-posta doğrulaması ve yönetici onayı gereklidir.";
+
+                    $ad_soyad = "";
+                    $restoran_adi = "";
+                    $eposta = "";
+                    $kullanici_adi = "";
+                    $telefon = "";
+
+                } else {
+
+                    $hata = "Kaydınız oluşturuldu ancak doğrulama e-postası gönderilemedi. Lütfen daha sonra tekrar deneyin veya sistem yöneticisiyle iletişime geçin.";
+                }
             }
+
+        } catch (Exception $e) {
+
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+
+            error_log("Restoran kayıt hatası: " . $e->getMessage());
+
+            $hata = "Kayıt sırasında bir hata oluştu. Lütfen tekrar deneyin.";
 
         } catch (PDOException $e) {
 
@@ -117,7 +246,9 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 $db->rollBack();
             }
 
-            $hata = "Kayıt sırasında bir hata oluştu. Lütfen tekrar deneyin.";
+            error_log("Restoran veritabanı hatası: " . $e->getMessage());
+
+            $hata = "Kayıt sırasında bir veritabanı hatası oluştu.";
         }
     }
 }
@@ -352,13 +483,13 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 required
             >
 
-            <label for="sifre">Şifre (En az 8 karakter) *</label>
+            <label for="sifre">Şifre (En az 6 karakter) *</label>
             <input
                 type="password"
                 id="sifre"
                 name="sifre"
                 placeholder="Şifrenizi belirleyin"
-                minlength="8"
+                minlength="6"
                 autocomplete="new-password"
                 required
             >

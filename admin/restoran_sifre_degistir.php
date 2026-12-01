@@ -1,8 +1,8 @@
-
 <?php
 session_start();
 
 require_once __DIR__ . "/../config/baglanti.php";
+require_once __DIR__ . "/../config/islem_kaydet.php";
 
 // GİRİŞ KONTROLÜ
 if (
@@ -16,70 +16,100 @@ if (
 $hata = "";
 $mesaj = "";
 
+// CSRF TOKEN OLUŞTUR
+if (
+    !isset($_SESSION["csrf_token"]) ||
+    !is_string($_SESSION["csrf_token"])
+) {
+    $_SESSION["csrf_token"] = bin2hex(random_bytes(32));
+}
+
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
-    $mevcut_sifre = $_POST["mevcut_sifre"] ?? "";
-    $yeni_sifre = $_POST["yeni_sifre"] ?? "";
-    $yeni_sifre_tekrar = $_POST["yeni_sifre_tekrar"] ?? "";
+    // CSRF KONTROLÜ
+    $token = $_POST["csrf_token"] ?? "";
 
     if (
-        $mevcut_sifre === "" ||
-        $yeni_sifre === "" ||
-        $yeni_sifre_tekrar === ""
+        !is_string($token) ||
+        !hash_equals($_SESSION["csrf_token"], $token)
     ) {
-        $hata = "Tüm alanları doldurmalısınız.";
-
-    } elseif (strlen($yeni_sifre) < 8) {
-
-        $hata = "Yeni şifre en az 8 karakter olmalıdır.";
-
-    } elseif ($yeni_sifre !== $yeni_sifre_tekrar) {
-
-        $hata = "Yeni şifreler birbiriyle eşleşmiyor.";
-
-    } elseif ($mevcut_sifre === $yeni_sifre) {
-
-        $hata = "Yeni şifreniz mevcut şifrenizden farklı olmalıdır.";
+        $hata = "Güvenlik doğrulaması başarısız. Sayfayı yenileyip tekrar deneyin.";
 
     } else {
 
-        $sorgu = $db->prepare(
-            "SELECT sifre FROM restoran_sahipleri
-             WHERE id = ? AND restoran_id = ?
-             LIMIT 1"
-        );
+        $mevcut_sifre = $_POST["mevcut_sifre"] ?? "";
+        $yeni_sifre = $_POST["yeni_sifre"] ?? "";
+        $yeni_sifre_tekrar = $_POST["yeni_sifre_tekrar"] ?? "";
 
-        $sorgu->execute([
-            $_SESSION["restoran_sahibi_id"],
-            $_SESSION["restoran_id"]
-        ]);
+        if (
+            $mevcut_sifre === "" ||
+            $yeni_sifre === "" ||
+            $yeni_sifre_tekrar === ""
+        ) {
+            $hata = "Tüm alanları doldurmalısınız.";
 
-        $sahip = $sorgu->fetch(PDO::FETCH_ASSOC);
+        } elseif (strlen($yeni_sifre) < 6) {
 
-        if (!$sahip || !password_verify($mevcut_sifre, $sahip["sifre"])) {
+            $hata = "Yeni şifre en az 6 karakter olmalıdır.";
 
-            $hata = "Mevcut şifreniz hatalı.";
+        } elseif ($yeni_sifre !== $yeni_sifre_tekrar) {
+
+            $hata = "Yeni şifreler birbiriyle eşleşmiyor.";
+
+        } elseif ($mevcut_sifre === $yeni_sifre) {
+
+            $hata = "Yeni şifreniz mevcut şifrenizden farklı olmalıdır.";
 
         } else {
 
-            $yeni_sifre_hash = password_hash(
-                $yeni_sifre,
-                PASSWORD_DEFAULT
+            $sorgu = $db->prepare(
+                "SELECT sifre FROM restoran_sahipleri
+                 WHERE id = ? AND restoran_id = ?
+                 LIMIT 1"
             );
 
-            $guncelle = $db->prepare(
-                "UPDATE restoran_sahipleri
-                 SET sifre = ?
-                 WHERE id = ? AND restoran_id = ?"
-            );
-
-            $guncelle->execute([
-                $yeni_sifre_hash,
+            $sorgu->execute([
                 $_SESSION["restoran_sahibi_id"],
                 $_SESSION["restoran_id"]
             ]);
 
-            $mesaj = "Şifreniz başarıyla değiştirildi.";
+            $sahip = $sorgu->fetch(PDO::FETCH_ASSOC);
+
+            if (!$sahip || !password_verify($mevcut_sifre, $sahip["sifre"])) {
+
+                $hata = "Mevcut şifreniz hatalı.";
+
+            } else {
+
+                $yeni_sifre_hash = password_hash(
+                    $yeni_sifre,
+                    PASSWORD_DEFAULT
+                );
+
+                $guncelle = $db->prepare(
+                    "UPDATE restoran_sahipleri
+                     SET sifre = ?
+                     WHERE id = ? AND restoran_id = ?"
+                );
+
+                $guncelle->execute([
+                    $yeni_sifre_hash,
+                    $_SESSION["restoran_sahibi_id"],
+                    $_SESSION["restoran_id"]
+                ]);
+
+                // İŞLEM KAYDI
+                islemKaydet(
+                    $db,
+                    "Şifre Değiştirme",
+                    "Restoran sahibi hesabının şifresini başarıyla değiştirdi."
+                );
+
+                $mesaj = "Şifreniz başarıyla değiştirildi.";
+
+                // CSRF TOKEN YENİLE
+                $_SESSION["csrf_token"] = bin2hex(random_bytes(32));
+            }
         }
     }
 }
@@ -363,6 +393,13 @@ a.geri:hover {
 
         <form method="POST">
 
+            <!-- CSRF TOKEN -->
+            <input
+                type="hidden"
+                name="csrf_token"
+                value="<?= htmlspecialchars($_SESSION["csrf_token"], ENT_QUOTES, "UTF-8") ?>"
+            >
+
             <div class="form-grup">
 
                 <label for="mevcut_sifre">Mevcut Şifre</label>
@@ -398,9 +435,9 @@ a.geri:hover {
                         type="password"
                         id="yeni_sifre"
                         name="yeni_sifre"
-                        minlength="8"
+                        minlength="6"
                         autocomplete="new-password"
-                        placeholder="En az 8 karakter"
+                        placeholder="En az 6 karakter"
                         required
                     >
 
@@ -424,7 +461,7 @@ a.geri:hover {
                         type="password"
                         id="yeni_sifre_tekrar"
                         name="yeni_sifre_tekrar"
-                        minlength="8"
+                        minlength="6"
                         autocomplete="new-password"
                         placeholder="Yeni şifrenizi tekrar girin"
                         required
@@ -442,7 +479,7 @@ a.geri:hover {
 
             <div class="bilgi">
                 <strong>Güvenlik hatırlatması:</strong>
-                Yeni şifreniz en az 8 karakter olmalıdır.
+                Yeni şifreniz en az 6 karakter olmalıdır.
                 Güvenliğiniz için tahmin edilmesi zor bir şifre seçin.
             </div>
 

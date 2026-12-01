@@ -1,8 +1,8 @@
-
 <?php
 session_start();
 
 require_once __DIR__ . "/../config/baglanti.php";
+require_once __DIR__ . "/../config/islem_kaydet.php";
 
 $hata = "";
 
@@ -46,6 +46,13 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             $_SESSION["restoran_sahibi_id"] = (int)$sahip["id"];
             $_SESSION["restoran_id"] = (int)$sahip["restoran_id"];
             $_SESSION["restoran_kullanici"] = $sahip["kullanici_adi"];
+
+            // BAŞARILI RESTORAN GİRİŞİNİ KAYDET
+            islemKaydet(
+                $db,
+                "Giriş",
+                "Restoran sahibi giriş yaptı."
+            );
 
             header("Location: restoran_paneli.php");
             exit;
@@ -168,6 +175,21 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             transform: translateY(-1px);
         }
 
+        .sifremi-unuttum {
+            display: block;
+            text-align: center;
+            margin-top: 17px;
+            color: #800020;
+            font-size: 13px;
+            font-weight: bold;
+            text-decoration: none;
+        }
+
+        .sifremi-unuttum:hover {
+            color: #c49a58;
+            text-decoration: underline;
+        }
+
         .kayit-linki {
             margin-top: 12px;
             color: #650017;
@@ -252,6 +274,10 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             <button type="submit">Giriş Yap</button>
 
         </form>
+
+        <a href="sifremi_unuttum.php?kaynak=restoran" class="sifremi-unuttum">
+            Şifremi Unuttum?
+        </a>
 
         <a class="kayit-linki" href="kayit.php">
             + Restoran Kaydı Oluştur

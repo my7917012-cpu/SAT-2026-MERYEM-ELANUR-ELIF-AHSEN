@@ -1,36 +1,74 @@
-
 <?php
 session_start();
 
 require_once __DIR__ . '/config/baglanti.php';
 
+$menuler = [];
+$menuUrunleri = [];
+$hata = "";
+
 try {
-    $menuSorgu = $db->query("
+
+    // URL üzerinden restoran ID'sini al.
+    $restoran_id = filter_input(
+        INPUT_GET,
+        "restoran_id",
+        FILTER_VALIDATE_INT
+    );
+
+    if (!$restoran_id || $restoran_id < 1) {
+        throw new InvalidArgumentException("Geçersiz restoran bilgisi.");
+    }
+
+    // Yalnızca seçilen restorana ait aktif menüleri getir.
+    $menuSorgu = $db->prepare("
         SELECT *
         FROM ozel_menuler
         WHERE aktif = 1
+          AND restoran_id = ?
         ORDER BY olusturma_tarihi DESC
     ");
 
+    $menuSorgu->execute([$restoran_id]);
+
     $menuler = $menuSorgu->fetchAll(PDO::FETCH_ASSOC);
 
+    // Yalnızca ilgili restorana ait aktif ürünleri getir.
     $urunSorgu = $db->prepare("
-        SELECT u.id, u.urun_adi, u.aciklama, u.fiyat, u.fotograf
+        SELECT
+            u.id,
+            u.urun_adi,
+            u.aciklama,
+            u.fiyat,
+            u.fotograf
         FROM ozel_menu_urunleri omu
-        INNER JOIN urunler u ON u.id = omu.urun_id
-        WHERE omu.menu_id = ? AND u.aktif = 1
+        INNER JOIN urunler u
+            ON u.id = omu.urun_id
+        WHERE omu.menu_id = ?
+          AND u.aktif = 1
+          AND u.restoran_id = ?
         ORDER BY u.urun_adi ASC
     ");
 
-    $menuUrunleri = [];
-
     foreach ($menuler as $menu) {
-        $urunSorgu->execute([$menu['id']]);
+
+        $urunSorgu->execute([
+            $menu['id'],
+            $restoran_id
+        ]);
+
         $menuUrunleri[$menu['id']] = $urunSorgu->fetchAll(PDO::FETCH_ASSOC);
     }
 
+} catch (InvalidArgumentException $e) {
+
+    $hata = $e->getMessage();
+
 } catch (PDOException $e) {
-    die("Veritabanı hatası oluştu. Lütfen daha sonra tekrar deneyin.");
+
+    error_log("Menü veritabanı hatası: " . $e->getMessage());
+
+    $hata = "Menü yüklenirken bir hata oluştu. Lütfen daha sonra tekrar deneyin.";
 }
 
 function tl($fiyat) {
@@ -38,6 +76,7 @@ function tl($fiyat) {
 }
 
 function indirimAktifMi($menu) {
+
     $oran = (float)($menu['indirim_orani'] ?? 0);
 
     if ($oran <= 0) {
@@ -62,6 +101,7 @@ function indirimAktifMi($menu) {
 }
 
 function fotografUrlGecerliMi($url) {
+
     if (empty($url)) {
         return false;
     }
@@ -96,8 +136,6 @@ function fotografUrlGecerliMi($url) {
             background: #f4eee8;
             color: #333;
         }
-
-        /* ÜST ALAN */
 
         header {
             background: linear-gradient(120deg, #590014, #8b001e, #650017);
@@ -140,8 +178,6 @@ function fotografUrlGecerliMi($url) {
             color: white;
         }
 
-        /* ANA ALAN */
-
         .container {
             max-width: 1100px;
             margin: 30px auto;
@@ -160,8 +196,6 @@ function fotografUrlGecerliMi($url) {
             margin: 0 0 7px;
         }
 
-        /* MENÜ KARTI */
-
         .menu-kart {
             background: white;
             padding: 18px;
@@ -170,8 +204,6 @@ function fotografUrlGecerliMi($url) {
             border-top: 4px solid #800020;
             box-shadow: 0 5px 18px rgba(75,20,30,0.08);
         }
-
-        /* MENÜ BAŞLIĞI */
 
         .menu-baslik {
             display: inline-flex;
@@ -190,8 +222,6 @@ function fotografUrlGecerliMi($url) {
             line-height: 1.3;
             border: none;
         }
-
-        /* FİYAT VE İNDİRİM */
 
         .menu-fiyat {
             margin: 10px 0 16px;
@@ -229,8 +259,6 @@ function fotografUrlGecerliMi($url) {
             margin: 16px 0 12px;
         }
 
-        /* ÜRÜNLER */
-
         .urunler {
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -253,8 +281,6 @@ function fotografUrlGecerliMi($url) {
             border-color: #c49a58;
             box-shadow: 0 4px 12px rgba(75,20,30,0.08);
         }
-
-        /* ÜRÜN FOTOĞRAFI */
 
         .urun-resim,
         .urun-resim-yok {
@@ -302,8 +328,6 @@ function fotografUrlGecerliMi($url) {
             font-weight: bold;
         }
 
-        /* MESAJ */
-
         .mesaj {
             background: white;
             padding: 25px 18px;
@@ -322,8 +346,6 @@ function fotografUrlGecerliMi($url) {
             color: #766b64;
         }
 
-        /* ALT ALAN */
-
         footer {
             margin-top: 35px;
             padding: 20px;
@@ -337,9 +359,8 @@ function fotografUrlGecerliMi($url) {
             margin: 0;
         }
 
-        /* MOBİL */
-
         @media (max-width: 650px) {
+
             header {
                 padding: 22px 18px;
             }
@@ -395,6 +416,7 @@ function fotografUrlGecerliMi($url) {
         }
 
         @media (max-width: 360px) {
+
             .urun-resim,
             .urun-resim-yok {
                 width: 75px;
@@ -424,7 +446,14 @@ function fotografUrlGecerliMi($url) {
         <p>Özenle hazırlanan menülerimizi ve lezzetlerimizi inceleyebilirsiniz.</p>
     </div>
 
-    <?php if (empty($menuler)): ?>
+    <?php if ($hata !== ""): ?>
+
+        <div class="mesaj">
+            <h2>Menü görüntülenemiyor.</h2>
+            <p><?= htmlspecialchars($hata, ENT_QUOTES, 'UTF-8') ?></p>
+        </div>
+
+    <?php elseif (empty($menuler)): ?>
 
         <div class="mesaj">
             <h2>Henüz özel menü bulunmuyor.</h2>
@@ -437,7 +466,9 @@ function fotografUrlGecerliMi($url) {
 
             <?php
             $urunler = $menuUrunleri[$menu['id']] ?? [];
+
             $indirimVar = indirimAktifMi($menu);
+
             $normalFiyat = (float)$menu['menu_fiyati'];
             $indirimOrani = (float)$menu['indirim_orani'];
 

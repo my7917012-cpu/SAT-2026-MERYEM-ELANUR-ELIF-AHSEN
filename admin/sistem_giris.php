@@ -1,8 +1,8 @@
-
 <?php
 session_start();
 
 require_once __DIR__ . "/../config/baglanti.php";
+require_once __DIR__ . "/../config/islem_kaydet.php";
 
 $hata = "";
 
@@ -29,8 +29,15 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
             session_regenerate_id(true);
 
-            $_SESSION["admin_id"] = $admin["id"];
+            $_SESSION["admin_id"] = (int)$admin["id"];
             $_SESSION["admin_kullanici"] = $admin["kullanici_adi"];
+
+            // BAŞARILI GİRİŞİ KAYDET
+            islemKaydet(
+                $db,
+                "Giriş",
+                "Sistem yöneticisi giriş yaptı."
+            );
 
             header("Location: sistem_paneli.php");
             exit;
@@ -151,6 +158,21 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             transform: translateY(-1px);
         }
 
+        .sifremi-unuttum {
+            display: block;
+            text-align: center;
+            margin-top: 17px;
+            color: #800020;
+            font-size: 13px;
+            font-weight: bold;
+            text-decoration: none;
+        }
+
+        .sifremi-unuttum:hover {
+            color: #c49a58;
+            text-decoration: underline;
+        }
+
         .hata {
             background: #fff0f0;
             color: #a00020;
@@ -223,6 +245,10 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             <button type="submit">Giriş Yap</button>
 
         </form>
+
+        <a href="sifremi_unuttum.php" class="sifremi-unuttum">
+            Şifremi Unuttum?
+        </a>
 
         <div class="alt-bilgi">
             QR Menü Yönetim Sistemi

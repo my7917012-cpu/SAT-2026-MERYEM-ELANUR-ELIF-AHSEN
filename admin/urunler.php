@@ -1,8 +1,8 @@
-
 <?php
 session_start();
 
 require_once __DIR__ . "/../config/baglanti.php";
+require_once __DIR__ . "/../config/islem_kaydet.php";
 
 if (!isset($_SESSION["restoran_sahibi_id"], $_SESSION["restoran_id"])) {
     header("Location: restoran_giris.php");
@@ -20,41 +20,73 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         $kategori_id = (int) $_POST["kategori_sil_id"];
 
         try {
-            $kontrol = $db->prepare(
-                "SELECT COUNT(*)
-                 FROM urunler
-                 WHERE kategori_id = ? AND restoran_id = ?"
+
+            // Kategorinin restorana ait olup olmadığını ve adını kontrol et
+            $kategoriKontrol = $db->prepare(
+                "SELECT kategori_adi
+                 FROM kategoriler
+                 WHERE id = ? AND restoran_id = ?"
             );
 
-            $kontrol->execute([
+            $kategoriKontrol->execute([
                 $kategori_id,
                 $_SESSION["restoran_id"]
             ]);
 
-            if ((int) $kontrol->fetchColumn() > 0) {
+            $kategoriAdi = $kategoriKontrol->fetchColumn();
 
-                $hata = "Bu kategoride ürünler var. Silmeden önce ürünleri başka kategoriye taşımalısın.";
+            if ($kategoriAdi === false) {
+
+                $hata = "Kategori bulunamadı veya silinemedi.";
 
             } else {
 
-                $sil = $db->prepare(
-                    "DELETE FROM kategoriler
-                     WHERE id = ? AND restoran_id = ?"
+                $kontrol = $db->prepare(
+                    "SELECT COUNT(*)
+                     FROM urunler
+                     WHERE kategori_id = ? AND restoran_id = ?"
                 );
 
-                $sil->execute([
+                $kontrol->execute([
                     $kategori_id,
                     $_SESSION["restoran_id"]
                 ]);
 
-                if ($sil->rowCount() > 0) {
-                    $mesaj = "Kategori başarıyla silindi.";
+                if ((int) $kontrol->fetchColumn() > 0) {
+
+                    $hata = "Bu kategoride ürünler var. Silmeden önce ürünleri başka kategoriye taşımalısın.";
+
                 } else {
-                    $hata = "Kategori bulunamadı veya silinemedi.";
+
+                    $sil = $db->prepare(
+                        "DELETE FROM kategoriler
+                         WHERE id = ? AND restoran_id = ?"
+                    );
+
+                    $sil->execute([
+                        $kategori_id,
+                        $_SESSION["restoran_id"]
+                    ]);
+
+                    if ($sil->rowCount() > 0) {
+
+                        islemKaydet(
+                            $db,
+                            "Kategori Silme",
+                            "'" . $kategoriAdi . "' kategorisi silindi."
+                        );
+
+                        $mesaj = "Kategori başarıyla silindi.";
+
+                    } else {
+
+                        $hata = "Kategori bulunamadı veya silinemedi.";
+                    }
                 }
             }
 
         } catch (PDOException $e) {
+
             $hata = "Kategori silinemedi. Veritabanında bu kategoriye bağlı başka kayıtlar olabilir.";
         }
 
@@ -70,6 +102,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         } else {
 
             try {
+
                 $ekle = $db->prepare(
                     "INSERT INTO kategoriler (kategori_adi, restoran_id)
                      VALUES (?, ?)"
@@ -79,6 +112,12 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     $kategori_adi,
                     $_SESSION["restoran_id"]
                 ]);
+
+                islemKaydet(
+                    $db,
+                    "Kategori Ekleme",
+                    "'" . $kategori_adi . "' kategorisi eklendi."
+                );
 
                 $mesaj = "Kategori başarıyla eklendi.";
 

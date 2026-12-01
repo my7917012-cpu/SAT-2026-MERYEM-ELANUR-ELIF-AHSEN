@@ -244,7 +244,7 @@ header p {
         <div class="kart">
             <h2>Menüler</h2>
             <p>Oluşturduğunuz özel menüleri görüntüleyin.</p>
-            <a class="buton" href="../menu.php">Menüyü Gör</a>
+            <a class="buton" href="../menu.php?restoran_id=<?= (int)$_SESSION['restoran_id'] ?>">Menüyü Gör</a>
         </div>
 
         <div class="kart">

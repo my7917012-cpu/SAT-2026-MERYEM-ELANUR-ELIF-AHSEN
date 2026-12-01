@@ -1,8 +1,8 @@
-
 <?php
 session_start();
 
 require_once __DIR__ . "/../config/baglanti.php";
+require_once __DIR__ . "/../config/islem_kaydet.php";
 
 if (!isset($_SESSION["restoran_sahibi_id"], $_SESSION["restoran_id"])) {
     header("Location: restoran_giris.php");
@@ -15,6 +15,8 @@ if (!isset($_SESSION["csrf_token"])) {
 
 $mesaj = "";
 $hata = "";
+
+$restoran_id = (int)$_SESSION["restoran_id"];
 
 // MENÜ SİLME
 if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST["menu_sil"])) {
@@ -34,6 +36,26 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST["menu_sil"])) {
             throw new Exception("Geçersiz menü seçildi.");
         }
 
+        // SİLİNMEDEN ÖNCE MENÜ ADINI AL
+        $menuBilgi = $db->prepare("
+            SELECT menu_adi
+            FROM ozel_menuler
+            WHERE id = ? AND restoran_id = ?
+            LIMIT 1
+        ");
+
+        $menuBilgi->execute([
+            $menu_id,
+            $restoran_id
+        ]);
+
+        $silinenMenu = $menuBilgi->fetch(PDO::FETCH_ASSOC);
+
+        if (!$silinenMenu) {
+            throw new Exception("Menü bulunamadı veya zaten silinmiş.");
+        }
+
+        // SADECE BU RESTORANA AİT MENÜYÜ SİL
         $sil = $db->prepare("
             DELETE FROM ozel_menuler
             WHERE id = ? AND restoran_id = ?
@@ -41,25 +63,34 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST["menu_sil"])) {
 
         $sil->execute([
             $menu_id,
-            $_SESSION["restoran_id"]
+            $restoran_id
         ]);
 
         if ($sil->rowCount() === 0) {
-            throw new Exception("Menü bulunamadı veya zaten silinmiş.");
+            throw new Exception("Menü silinemedi veya zaten silinmiş.");
         }
+
+        // İŞLEM KAYDI
+        islemKaydet(
+            $db,
+            "Özel Menü Silme",
+            "'" . $silinenMenu["menu_adi"] . "' adlı özel menü silindi."
+        );
 
         $_SESSION["csrf_token"] = bin2hex(random_bytes(32));
 
         header("Location: menu_yonet.php?silindi=1");
         exit;
 
+    } catch (PDOException $e) {
+
+        error_log("Menü silme hatası: " . $e->getMessage());
+
+        $hata = "Menü silinemedi. Lütfen tekrar deneyin.";
+
     } catch (Exception $e) {
 
         $hata = $e->getMessage();
-
-    } catch (PDOException $e) {
-
-        $hata = "Menü silinemedi. Lütfen tekrar deneyin.";
     }
 }
 
@@ -89,7 +120,7 @@ $sorgu = $db->prepare("
     ORDER BY om.olusturma_tarihi DESC
 ");
 
-$sorgu->execute([$_SESSION["restoran_id"]]);
+$sorgu->execute([$restoran_id]);
 
 $menuler = $sorgu->fetchAll(PDO::FETCH_ASSOC);
 

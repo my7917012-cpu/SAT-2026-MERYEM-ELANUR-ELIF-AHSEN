@@ -1,7 +1,21 @@
-
 <?php
 
 session_start();
+
+require_once __DIR__ . "/../config/baglanti.php";
+require_once __DIR__ . "/../config/islem_kaydet.php";
+
+// ÇIKIŞ İŞLEMİNİ KAYDET
+if (
+    isset($_SESSION["restoran_sahibi_id"]) &&
+    isset($_SESSION["restoran_id"])
+) {
+    islemKaydet(
+        $db,
+        "Çıkış",
+        "Restoran sahibi çıkış yaptı."
+    );
+}
 
 // Restoran sahibi oturum bilgilerini temizle
 unset($_SESSION["restoran_sahibi_id"]);

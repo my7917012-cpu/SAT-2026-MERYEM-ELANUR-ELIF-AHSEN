@@ -1,8 +1,8 @@
-
 <?php
 session_start();
 
 require_once __DIR__ . "/../config/baglanti.php";
+require_once __DIR__ . "/../config/islem_kaydet.php";
 
 // RESTORAN GİRİŞ KONTROLÜ
 if (
@@ -67,114 +67,177 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     // CSRF KONTROLÜ
     if (
         !isset($_POST["csrf_token"]) ||
+        !is_string($_POST["csrf_token"]) ||
         !hash_equals($csrf_token, $_POST["csrf_token"])
     ) {
         $hata = "Güvenlik doğrulaması başarısız oldu. Sayfayı yenileyip tekrar deneyin.";
+
     } else {
 
-        $urun_adi = trim($_POST["urun_adi"] ?? "");
-        $aciklama = trim($_POST["aciklama"] ?? "");
-        $fiyat = str_replace(",", ".", trim($_POST["fiyat"] ?? ""));
-        $gorsel_id = !empty($_POST["gorsel_id"])
-            ? (int) $_POST["gorsel_id"]
-            : null;
+        // ÜRÜN SİLME
+        if (isset($_POST["urun_sil_id"])) {
 
-        if ($urun_adi === "") {
-            $hata = "Ürün adı boş bırakılamaz.";
-        } elseif ($fiyat === "" || !is_numeric($fiyat) || (float)$fiyat < 0) {
-            $hata = "Geçerli bir ürün fiyatı girin.";
-        } else {
+            $sil_id = (int) $_POST["urun_sil_id"];
 
-            $fotograf = null;
+            try {
 
-            // SEÇİLEN GÖRSELİ HAVUZDAN BUL
-            if ($gorsel_id !== null) {
-                $stmt = $db->prepare("
-                    SELECT dosya_yolu
-                    FROM gorseller
-                    WHERE id = ? AND kaynak_tipi = 'dosya'
+                // Silinecek ürünün adını kontrol et
+                $kontrol = $db->prepare("
+                    SELECT urun_adi
+                    FROM urunler
+                    WHERE id = ?
+                    AND kategori_id = ?
+                    AND restoran_id = ?
                 ");
-                $stmt->execute([$gorsel_id]);
-                $secilen_gorsel = $stmt->fetch(PDO::FETCH_ASSOC);
 
-                if (!$secilen_gorsel) {
-                    $hata = "Seçilen fotoğraf görsel havuzunda bulunamadı.";
+                $kontrol->execute([
+                    $sil_id,
+                    $kategori_id,
+                    $restoran_id
+                ]);
+
+                $silinen_urun = $kontrol->fetch(PDO::FETCH_ASSOC);
+
+                if (!$silinen_urun) {
+
+                    $hata = "Ürün bulunamadı veya silme yetkiniz yok.";
+
                 } else {
-                    $fotograf = $secilen_gorsel["dosya_yolu"];
-                }
-            }
 
-            // ÜRÜNÜ KAYDET
-            if ($hata === "") {
-                try {
                     $stmt = $db->prepare("
-                        INSERT INTO urunler
-                        (
-                            kategori_id,
-                            urun_adi,
-                            aciklama,
-                            fiyat,
-                            fotograf,
-                            aktif,
-                            restoran_id
-                        )
-                        VALUES (?, ?, ?, ?, ?, 1, ?)
+                        DELETE FROM urunler
+                        WHERE id = ?
+                        AND kategori_id = ?
+                        AND restoran_id = ?
                     ");
 
                     $stmt->execute([
+                        $sil_id,
                         $kategori_id,
-                        $urun_adi,
-                        $aciklama,
-                        (float)$fiyat,
-                        $fotograf,
                         $restoran_id
                     ]);
 
-                    header("Location: kategori_urunleri.php?id=" . $kategori_id . "&eklendi=1");
-                    exit;
+                    if ($stmt->rowCount() > 0) {
 
-                } catch (PDOException $e) {
-                    $hata = "Ürün eklenirken bir hata oluştu.";
+                        islemKaydet(
+                            $db,
+                            "Ürün Silme",
+                            "'" . $silinen_urun["urun_adi"] . "' ürünü silindi."
+                        );
+
+                        header("Location: kategori_urunleri.php?id=" . $kategori_id . "&silindi=1");
+                        exit;
+
+                    } else {
+
+                        $hata = "Ürün silinemedi.";
+                    }
+                }
+
+            } catch (PDOException $e) {
+
+                $hata = "Ürün silinemedi. Bu ürün başka bir kayıtta kullanılıyor olabilir.";
+            }
+
+        // ÜRÜN EKLEME
+        } else {
+
+            $urun_adi = trim($_POST["urun_adi"] ?? "");
+            $aciklama = trim($_POST["aciklama"] ?? "");
+            $fiyat = str_replace(",", ".", trim($_POST["fiyat"] ?? ""));
+
+            $gorsel_id = !empty($_POST["gorsel_id"])
+                ? (int) $_POST["gorsel_id"]
+                : null;
+
+            if ($urun_adi === "") {
+
+                $hata = "Ürün adı boş bırakılamaz.";
+
+            } elseif ($fiyat === "" || !is_numeric($fiyat) || (float)$fiyat < 0) {
+
+                $hata = "Geçerli bir ürün fiyatı girin.";
+
+            } else {
+
+                $fotograf = null;
+
+                // SEÇİLEN GÖRSELİ HAVUZDAN BUL
+                if ($gorsel_id !== null) {
+
+                    $stmt = $db->prepare("
+                        SELECT dosya_yolu
+                        FROM gorseller
+                        WHERE id = ? AND kaynak_tipi = 'dosya'
+                    ");
+
+                    $stmt->execute([$gorsel_id]);
+
+                    $secilen_gorsel = $stmt->fetch(PDO::FETCH_ASSOC);
+
+                    if (!$secilen_gorsel) {
+
+                        $hata = "Seçilen fotoğraf görsel havuzunda bulunamadı.";
+
+                    } else {
+
+                        $fotograf = $secilen_gorsel["dosya_yolu"];
+                    }
+                }
+
+                // ÜRÜNÜ KAYDET
+                if ($hata === "") {
+
+                    try {
+
+                        $stmt = $db->prepare("
+                            INSERT INTO urunler
+                            (
+                                kategori_id,
+                                urun_adi,
+                                aciklama,
+                                fiyat,
+                                fotograf,
+                                aktif,
+                                restoran_id
+                            )
+                            VALUES (?, ?, ?, ?, ?, 1, ?)
+                        ");
+
+                        $stmt->execute([
+                            $kategori_id,
+                            $urun_adi,
+                            $aciklama,
+                            (float)$fiyat,
+                            $fotograf,
+                            $restoran_id
+                        ]);
+
+                        // ÜRÜN EKLEME LOG KAYDI
+                        islemKaydet(
+                            $db,
+                            "Ürün Ekleme",
+                            "'" . $urun_adi . "' ürünü " .
+                            number_format((float)$fiyat, 2, ",", ".") .
+                            " TL fiyatıyla eklendi."
+                        );
+
+                        header("Location: kategori_urunleri.php?id=" . $kategori_id . "&eklendi=1");
+                        exit;
+
+                    } catch (PDOException $e) {
+
+                        $hata = "Ürün eklenirken bir hata oluştu.";
+                    }
                 }
             }
         }
     }
 }
 
-// BAŞARI MESAJI
+// BAŞARI MESAJLARI
 if (isset($_GET["eklendi"])) {
     $basari = "Ürün başarıyla eklendi.";
-}
-
-// ÜRÜN SİLME
-if (
-    $_SERVER["REQUEST_METHOD"] === "POST" &&
-    isset($_POST["urun_sil_id"]) &&
-    isset($_POST["csrf_token"]) &&
-    hash_equals($csrf_token, $_POST["csrf_token"])
-) {
-    $sil_id = (int) $_POST["urun_sil_id"];
-
-    try {
-        $stmt = $db->prepare("
-            DELETE FROM urunler
-            WHERE id = ?
-            AND kategori_id = ?
-            AND restoran_id = ?
-        ");
-
-        $stmt->execute([
-            $sil_id,
-            $kategori_id,
-            $restoran_id
-        ]);
-
-        header("Location: kategori_urunleri.php?id=" . $kategori_id . "&silindi=1");
-        exit;
-
-    } catch (PDOException $e) {
-        $hata = "Ürün silinemedi. Bu ürün başka bir kayıtta kullanılıyor olabilir.";
-    }
 }
 
 if (isset($_GET["silindi"])) {
@@ -189,11 +252,14 @@ $stmt = $db->prepare("
     AND restoran_id = ?
     ORDER BY id DESC
 ");
+
 $stmt->execute([$kategori_id, $restoran_id]);
+
 $urunler = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
 // FOTOĞRAF YOLUNU DÜZENLE
 function fotografYolu($yol) {
+
     if (!$yol) {
         return "";
     }
@@ -214,6 +280,7 @@ function fotografYolu($yol) {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
     <title><?= htmlspecialchars($kategori["kategori_adi"]) ?> - Ürün Yönetimi</title>
 
     <style>

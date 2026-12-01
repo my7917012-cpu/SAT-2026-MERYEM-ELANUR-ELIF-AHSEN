@@ -1,8 +1,8 @@
-
 <?php
 session_start();
 
 require_once __DIR__ . "/../config/baglanti.php";
+require_once __DIR__ . "/../config/islem_kaydet.php";
 
 // GİRİŞ KONTROLÜ
 if (!isset($_SESSION["restoran_sahibi_id"], $_SESSION["restoran_id"])) {
@@ -181,6 +181,16 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         }
 
         $db->commit();
+
+        // İŞLEM KAYDI
+        islemKaydet(
+            $db,
+            "Özel Menü Oluşturma",
+            "'" . $menu_adi . "' adlı özel menü oluşturuldu. " .
+            "Menü fiyatı: " .
+            number_format((float)$menu_fiyati, 2, ",", ".") .
+            " TL. Seçilen ürün sayısı: " . count($gecerli_idler) . "."
+        );
 
         $mesaj = "Özel menü başarıyla oluşturuldu.";
 

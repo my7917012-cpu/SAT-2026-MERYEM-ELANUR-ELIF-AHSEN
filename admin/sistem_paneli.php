@@ -1,4 +1,3 @@
-
 <?php
 session_start();
 
@@ -220,6 +219,16 @@ $yoneticiAdi = $_SESSION["admin_kullanici"] ?? "Sistem Yöneticisi";
             <p>Sistemde kayıtlı restoranları görüntüleyebilir ve yönetebilirsiniz.</p>
             <a class="buton" href="restoranlar.php">
                 Restoranları Gör
+            </a>
+        </div>
+
+        <!-- İŞLEM KAYITLARI KARTI -->
+        <div class="kart">
+            <div class="ikon">📊</div>
+            <h2>İşlem Kayıtları</h2>
+            <p>Sistem yöneticilerinin ve restoran sahiplerinin gerçekleştirdiği işlemleri inceleyebilirsiniz.</p>
+            <a class="buton" href="islem_kayitlari.php">
+                Kayıtları Gör
             </a>
         </div>
 

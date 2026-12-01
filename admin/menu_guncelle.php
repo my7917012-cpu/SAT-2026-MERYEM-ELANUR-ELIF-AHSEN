@@ -1,8 +1,8 @@
-
 <?php
 session_start();
 
 require_once __DIR__ . "/../config/baglanti.php";
+require_once __DIR__ . "/../config/islem_kaydet.php";
 
 // GİRİŞ KONTROLÜ
 if (!isset($_SESSION["restoran_sahibi_id"], $_SESSION["restoran_id"])) {
@@ -166,12 +166,16 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         ]);
 
         // ESKİ ÜRÜN BAĞLANTILARINI SİL
+        // MENÜNÜN BU RESTORANA AİT OLDUĞUNU DA KONTROL ET
         $sil = $db->prepare("
-            DELETE FROM ozel_menu_urunleri
-            WHERE menu_id = ?
+            DELETE omu
+            FROM ozel_menu_urunleri omu
+            INNER JOIN ozel_menuler om ON om.id = omu.menu_id
+            WHERE omu.menu_id = ?
+            AND om.restoran_id = ?
         ");
 
-        $sil->execute([$menu_id]);
+        $sil->execute([$menu_id, $restoran_id]);
 
         // YENİ ÜRÜNLERİ EKLE
         $urunEkle = $db->prepare("
@@ -185,6 +189,18 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
         $db->commit();
 
+        // İŞLEM KAYDI
+        islemKaydet(
+            $db,
+            "Özel Menü Güncelleme",
+            "'" . $menu_adi . "' adlı özel menü güncellendi. " .
+            "Menü fiyatı: " .
+            number_format((float)$menu_fiyati, 2, ",", ".") .
+            " TL. İndirim oranı: %" .
+            number_format((float)$indirim_orani, 2, ",", ".") .
+            ". Seçilen ürün sayısı: " . count($gecerliUrunler) . "."
+        );
+
         // TOKEN YENİLE
         $_SESSION["csrf_token"] = bin2hex(random_bytes(32));
 
@@ -196,6 +212,8 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         if ($db->inTransaction()) {
             $db->rollBack();
         }
+
+        error_log("Menü güncelleme hatası: " . $e->getMessage());
 
         $hata = "Menü güncellenemedi. Lütfen tekrar deneyin.";
 
