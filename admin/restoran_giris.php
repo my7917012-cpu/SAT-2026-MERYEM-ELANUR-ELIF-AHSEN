@@ -1,3 +1,4 @@
+
 <?php
 session_start();
 
@@ -47,7 +48,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             $_SESSION["restoran_id"] = (int)$sahip["restoran_id"];
             $_SESSION["restoran_kullanici"] = $sahip["kullanici_adi"];
 
-            // BAŞARILI RESTORAN GİRİŞİNİ KAYDET
             islemKaydet(
                 $db,
                 "Giriş",
@@ -150,6 +150,49 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             box-shadow: 0 0 0 3px rgba(139,0,30,0.08);
         }
 
+        /* Şifre alanı */
+        .sifre-alani {
+            position: relative;
+            width: 100%;
+            margin-bottom: 20px;
+        }
+
+        .sifre-alani input {
+            padding-right: 45px;
+            margin-bottom: 0;
+        }
+
+        /* Şifre göster/gizle simgesi */
+        .sifre-goster {
+            position: absolute;
+            right: 10px;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 30px;
+            height: 30px;
+            padding: 0;
+            margin: 0;
+            background: transparent;
+            border: none;
+            color: #800020;
+            cursor: pointer;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .sifre-goster:hover {
+            background: transparent;
+            filter: none;
+            transform: translateY(-50%);
+            color: #c49a58;
+        }
+
+        .sifre-goster svg {
+            width: 21px;
+            height: 21px;
+        }
+
         button,
         .kayit-linki {
             display: block;
@@ -163,14 +206,14 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             transition: 0.2s;
         }
 
-        button {
+        button[type="submit"] {
             background: linear-gradient(120deg, #590014, #8b001e, #650017);
             color: white;
             border: none;
             font-weight: bold;
         }
 
-        button:hover {
+        button[type="submit"]:hover {
             filter: brightness(1.12);
             transform: translateY(-1px);
         }
@@ -262,14 +305,61 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
             <label for="sifre">Şifre</label>
 
-            <input
-                type="password"
-                id="sifre"
-                name="sifre"
-                placeholder="Şifrenizi girin"
-                autocomplete="current-password"
-                required
-            >
+            <div class="sifre-alani">
+
+                <input
+                    type="password"
+                    id="sifre"
+                    name="sifre"
+                    placeholder="Şifrenizi girin"
+                    autocomplete="current-password"
+                    required
+                >
+
+                <button
+                    type="button"
+                    class="sifre-goster"
+                    id="sifreGoster"
+                    aria-label="Şifreyi göster"
+                    title="Şifreyi göster"
+                >
+
+                    <!-- Açık göz simgesi -->
+                    <svg
+                        id="gozAcik"
+                        xmlns="http://www.w3.org/2000/svg"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                    >
+                        <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/>
+                        <circle cx="12" cy="12" r="3"/>
+                    </svg>
+
+                    <!-- Kapalı göz simgesi -->
+                    <svg
+                        id="gozKapali"
+                        xmlns="http://www.w3.org/2000/svg"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        style="display:none;"
+                    >
+                        <path d="M3 3l18 18"/>
+                        <path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"/>
+                        <path d="M9.9 5.2A11 11 0 0 1 12 5c6.5 0 10 7 10 7a13 13 0 0 1-3.1 3.8"/>
+                        <path d="M6.6 6.6C3.7 8.3 2 12 2 12s3.5 7 10 7c1 0 2-.2 2.9-.5"/>
+                    </svg>
+
+                </button>
+
+            </div>
 
             <button type="submit">Giriş Yap</button>
 
@@ -288,6 +378,39 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         </div>
 
     </div>
+
+    <script>
+        const sifreInput = document.getElementById("sifre");
+        const sifreGoster = document.getElementById("sifreGoster");
+        const gozAcik = document.getElementById("gozAcik");
+        const gozKapali = document.getElementById("gozKapali");
+
+        sifreGoster.addEventListener("click", function () {
+
+            if (sifreInput.type === "password") {
+
+                sifreInput.type = "text";
+
+                gozAcik.style.display = "none";
+                gozKapali.style.display = "block";
+
+                sifreGoster.setAttribute("aria-label", "Şifreyi gizle");
+                sifreGoster.setAttribute("title", "Şifreyi gizle");
+
+            } else {
+
+                sifreInput.type = "password";
+
+                gozAcik.style.display = "block";
+                gozKapali.style.display = "none";
+
+                sifreGoster.setAttribute("aria-label", "Şifreyi göster");
+                sifreGoster.setAttribute("title", "Şifreyi göster");
+
+            }
+
+        });
+    </script>
 
 </body>
 </html>

@@ -13,6 +13,16 @@ $eposta = "";
 $kullanici_adi = "";
 $telefon = "";
 
+// UTF-8 karakter uzunluğunu kontrol et.
+function karakterUzunlugu($metin) {
+    if (function_exists("mb_strlen")) {
+        return mb_strlen($metin, "UTF-8");
+    }
+
+    preg_match_all('/./us', $metin, $eslesen);
+    return count($eslesen[0]);
+}
+
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
     $ad_soyad = trim($_POST["ad_soyad"] ?? "");
@@ -21,6 +31,12 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     $kullanici_adi = trim($_POST["kullanici_adi"] ?? "");
     $sifre = $_POST["sifre"] ?? "";
     $telefon = trim($_POST["telefon"] ?? "");
+
+    $adUzunlugu = karakterUzunlugu($ad_soyad);
+    $restoranUzunlugu = karakterUzunlugu($restoran_adi);
+    $epostaUzunlugu = karakterUzunlugu($eposta);
+    $kullaniciUzunlugu = karakterUzunlugu($kullanici_adi);
+    $sifreUzunlugu = karakterUzunlugu($sifre);
 
     if (
         $ad_soyad === "" ||
@@ -32,13 +48,45 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
         $hata = "Lütfen zorunlu alanların tamamını doldurun.";
 
+    } elseif ($adUzunlugu < 2 || $adUzunlugu > 60) {
+
+        $hata = "Ad Soyad alanı 2 ile 60 karakter arasında olmalıdır.";
+
+    } elseif ($restoranUzunlugu < 2 || $restoranUzunlugu > 60) {
+
+        $hata = "Restoran adı 2 ile 60 karakter arasında olmalıdır.";
+
+    } elseif ($epostaUzunlugu > 254) {
+
+        $hata = "E-posta adresi en fazla 254 karakter olabilir.";
+
     } elseif (!filter_var($eposta, FILTER_VALIDATE_EMAIL)) {
 
         $hata = "Lütfen geçerli bir e-posta adresi girin.";
 
-    } elseif (strlen($sifre) < 6) {
+    } elseif ($kullaniciUzunlugu < 3 || $kullaniciUzunlugu > 30) {
 
-        $hata = "Şifreniz en az 6 karakter olmalıdır.";
+        $hata = "Kullanıcı adı 3 ile 30 karakter arasında olmalıdır.";
+
+    } elseif ($sifreUzunlugu < 6 || $sifreUzunlugu > 20) {
+
+        $hata = "Şifre 6 ile 20 karakter arasında olmalıdır.";
+
+    } elseif (
+        !preg_match('/[A-Z]/', $sifre) ||
+        !preg_match('/[a-z]/', $sifre) ||
+        !preg_match('/[0-9]/', $sifre) ||
+        !preg_match('/[^a-zA-Z0-9\s]/', $sifre)
+    ) {
+
+        $hata = "Şifreniz en az bir büyük harf, bir küçük harf, bir rakam ve bir özel karakter içermelidir.";
+
+    } elseif (
+        $telefon !== "" &&
+        !preg_match('/^[0-9]{11}$/D', $telefon)
+    ) {
+
+        $hata = "Telefon numarası 11 rakamdan oluşmalıdır.";
 
     } else {
 
@@ -62,15 +110,11 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
             } else {
 
-                // Güvenli doğrulama tokenı oluştur.
                 $token = bin2hex(random_bytes(32));
-
-                // Veritabanında tokenın kendisi yerine hashini sakla.
                 $token_hash = hash("sha256", $token);
 
                 $db->beginTransaction();
 
-                // Restoran kaydı oluştur.
                 $restoranEkle = $db->prepare("
                     INSERT INTO restoranlar
                     (restoran_adi, telefon)
@@ -84,7 +128,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
                 $restoran_id = (int)$db->lastInsertId();
 
-                // Restoran sahibi kaydı oluştur.
                 $sahipEkle = $db->prepare("
                     INSERT INTO restoran_sahipleri
                     (
@@ -113,7 +156,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
                 $sahip_id = (int)$db->lastInsertId();
 
-                // E-posta doğrulama kaydını oluştur.
                 $dogrulamaEkle = $db->prepare("
                     INSERT INTO restoran_eposta_dogrulama
                     (
@@ -135,15 +177,12 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     $token_hash
                 ]);
 
-                // Veritabanı işlemlerini tamamla.
                 $db->commit();
 
-                // Doğrulama bağlantısı.
                 $dogrulamaLinki =
                     "http://localhost/restoran-QR/admin/eposta_dogrula.php?token="
                     . urlencode($token);
 
-                // E-posta içeriği.
                 $konu = "Restoran QR - E-posta Doğrulama";
 
                 $mesaj = "
@@ -207,7 +246,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 </html>
                 ";
 
-                // E-postayı gönder.
                 $mailGonderildi = mailGonder(
                     $eposta,
                     $konu,
@@ -230,16 +268,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 }
             }
 
-        } catch (Exception $e) {
-
-            if ($db->inTransaction()) {
-                $db->rollBack();
-            }
-
-            error_log("Restoran kayıt hatası: " . $e->getMessage());
-
-            $hata = "Kayıt sırasında bir hata oluştu. Lütfen tekrar deneyin.";
-
         } catch (PDOException $e) {
 
             if ($db->inTransaction()) {
@@ -249,6 +277,16 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             error_log("Restoran veritabanı hatası: " . $e->getMessage());
 
             $hata = "Kayıt sırasında bir veritabanı hatası oluştu.";
+
+        } catch (Exception $e) {
+
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+
+            error_log("Restoran kayıt hatası: " . $e->getMessage());
+
+            $hata = "Kayıt sırasında bir hata oluştu. Lütfen tekrar deneyin.";
         }
     }
 }
@@ -342,7 +380,105 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             box-shadow: 0 0 0 3px rgba(139,0,30,0.08);
         }
 
-        button {
+        .sifre-alani {
+            position: relative;
+            margin-bottom: 10px;
+        }
+
+        .sifre-alani input {
+            padding-right: 48px;
+            margin-bottom: 0;
+        }
+
+        .sifre-goster {
+            position: absolute;
+            top: 50%;
+            right: 12px;
+            transform: translateY(-50%);
+            width: 28px;
+            height: 28px;
+            padding: 4px;
+            margin: 0;
+            border: none;
+            background: transparent;
+            color: #650017;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .sifre-goster:hover {
+            transform: translateY(-50%);
+            background: transparent;
+            filter: none;
+        }
+
+        .sifre-goster svg {
+            width: 21px;
+            height: 21px;
+            display: block;
+            stroke: currentColor;
+            fill: none;
+            stroke-width: 2;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        .sifre-goster .goz-kapali {
+            display: none;
+        }
+
+        .sifre-goster.aktif .goz-acik {
+            display: none;
+        }
+
+        .sifre-goster.aktif .goz-kapali {
+            display: block;
+        }
+
+        .sifre-kriterleri {
+            margin: 12px 0 18px;
+            padding: 13px;
+            background: #fffdfa;
+            border: 1px solid #eee3d8;
+            border-radius: 7px;
+        }
+
+        .sifre-kriterleri p {
+            margin: 0 0 9px;
+            color: #4a2630;
+            font-size: 12px;
+            font-weight: bold;
+        }
+
+        .sifre-kriterleri ul {
+            margin: 0;
+            padding: 0;
+            list-style: none;
+        }
+
+        .sifre-kriterleri li {
+            margin: 6px 0;
+            color: #a00020;
+            font-size: 12px;
+        }
+
+        .sifre-kriterleri li::before {
+            content: "✕";
+            margin-right: 7px;
+            font-weight: bold;
+        }
+
+        .sifre-kriterleri li.gecerli {
+            color: #19823b;
+        }
+
+        .sifre-kriterleri li.gecerli::before {
+            content: "✓";
+        }
+
+        button[type="submit"] {
             width: 100%;
             padding: 13px;
             margin-top: 5px;
@@ -356,7 +492,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             transition: 0.2s;
         }
 
-        button:hover {
+        button[type="submit"]:hover {
             filter: brightness(1.12);
             transform: translateY(-1px);
         }
@@ -447,6 +583,8 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 name="ad_soyad"
                 placeholder="Adınızı ve soyadınızı girin"
                 value="<?= htmlspecialchars($ad_soyad, ENT_QUOTES, "UTF-8") ?>"
+                minlength="2"
+                maxlength="60"
                 autocomplete="name"
                 required
             >
@@ -458,6 +596,8 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 name="restoran_adi"
                 placeholder="Restoranınızın adını girin"
                 value="<?= htmlspecialchars($restoran_adi, ENT_QUOTES, "UTF-8") ?>"
+                minlength="2"
+                maxlength="60"
                 required
             >
 
@@ -468,6 +608,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 name="eposta"
                 placeholder="ornek@mail.com"
                 value="<?= htmlspecialchars($eposta, ENT_QUOTES, "UTF-8") ?>"
+                maxlength="254"
                 autocomplete="email"
                 required
             >
@@ -479,28 +620,82 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 name="kullanici_adi"
                 placeholder="Kullanıcı adınızı belirleyin"
                 value="<?= htmlspecialchars($kullanici_adi, ENT_QUOTES, "UTF-8") ?>"
+                minlength="3"
+                maxlength="30"
                 autocomplete="username"
                 required
             >
 
-            <label for="sifre">Şifre (En az 6 karakter) *</label>
-            <input
-                type="password"
-                id="sifre"
-                name="sifre"
-                placeholder="Şifrenizi belirleyin"
-                minlength="6"
-                autocomplete="new-password"
-                required
-            >
+            <label for="sifre">Şifre *</label>
+
+            <div class="sifre-alani">
+
+                <input
+                    type="password"
+                    id="sifre"
+                    name="sifre"
+                    placeholder="6-20 karakter arasında şifre belirleyin"
+                    minlength="6"
+                    maxlength="20"
+                    autocomplete="new-password"
+                    required
+                >
+
+                <button
+                    type="button"
+                    class="sifre-goster"
+                    id="sifreGoster"
+                    aria-label="Şifreyi göster"
+                    title="Şifreyi göster"
+                >
+
+                    <svg
+                        class="goz-acik"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                    >
+                        <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"></path>
+                        <circle cx="12" cy="12" r="3"></circle>
+                    </svg>
+
+                    <svg
+                        class="goz-kapali"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                    >
+                        <path d="M3 3l18 18"></path>
+                        <path d="M10.6 5.1A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a14.8 14.8 0 0 1-3.1 3.8"></path>
+                        <path d="M6.2 6.2C3.5 8.1 2 12 2 12s3.5 7 10 7a10.5 10.5 0 0 0 4.1-.8"></path>
+                        <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"></path>
+                    </svg>
+
+                </button>
+
+            </div>
+
+            <div class="sifre-kriterleri">
+                <p>Şifreniz şu kriterleri karşılamalıdır:</p>
+
+                <ul>
+                    <li id="kriterUzunluk">6-20 karakter</li>
+                    <li id="kriterBuyuk">En az 1 büyük harf</li>
+                    <li id="kriterKucuk">En az 1 küçük harf</li>
+                    <li id="kriterRakam">En az 1 rakam</li>
+                    <li id="kriterOzel">En az 1 özel karakter (!, @, # vb.)</li>
+                </ul>
+            </div>
 
             <label for="telefon">Telefon</label>
             <input
                 type="tel"
                 id="telefon"
                 name="telefon"
-                placeholder="05XX XXX XX XX"
+                placeholder="11 rakamlı telefon numaranız"
                 value="<?= htmlspecialchars($telefon, ENT_QUOTES, "UTF-8") ?>"
+                maxlength="11"
+                minlength="11"
+                pattern="[0-9]{11}"
+                inputmode="numeric"
                 autocomplete="tel"
             >
 
@@ -517,6 +712,72 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         </div>
 
     </div>
+
+    <script>
+        const sifreInput = document.getElementById("sifre");
+        const sifreGoster = document.getElementById("sifreGoster");
+        const telefonInput = document.getElementById("telefon");
+
+        // Şifreyi göster / gizle
+        sifreGoster.addEventListener("click", function () {
+
+            const sifreGorunur = sifreInput.type === "password";
+
+            if (sifreGorunur) {
+
+                sifreInput.type = "text";
+
+                sifreGoster.classList.add("aktif");
+                sifreGoster.setAttribute("aria-label", "Şifreyi gizle");
+                sifreGoster.setAttribute("title", "Şifreyi gizle");
+
+            } else {
+
+                sifreInput.type = "password";
+
+                sifreGoster.classList.remove("aktif");
+                sifreGoster.setAttribute("aria-label", "Şifreyi göster");
+                sifreGoster.setAttribute("title", "Şifreyi göster");
+            }
+        });
+
+        // Şifre kriterlerini kontrol et
+        function kriterKontrol(id, durum) {
+
+            const kriter = document.getElementById(id);
+
+            if (durum) {
+                kriter.classList.add("gecerli");
+            } else {
+                kriter.classList.remove("gecerli");
+            }
+        }
+
+        sifreInput.addEventListener("input", function () {
+
+            const sifre = sifreInput.value;
+
+            kriterKontrol(
+                "kriterUzunluk",
+                sifre.length >= 6 && sifre.length <= 20
+            );
+
+            kriterKontrol("kriterBuyuk", /[A-Z]/.test(sifre));
+            kriterKontrol("kriterKucuk", /[a-z]/.test(sifre));
+            kriterKontrol("kriterRakam", /[0-9]/.test(sifre));
+            kriterKontrol("kriterOzel", /[^a-zA-Z0-9\s]/.test(sifre));
+
+        });
+
+        // Telefon alanına yalnızca rakam girilmesini sağla.
+        telefonInput.addEventListener("input", function () {
+
+            this.value = this.value
+                .replace(/[^0-9]/g, "")
+                .slice(0, 11);
+
+        });
+    </script>
 
 </body>
 </html>
