@@ -3,13 +3,18 @@ session_start();
 
 require_once __DIR__ . '/config/baglanti.php';
 
+$hata = "";
+$restoran_id = 0;
+$restoran_adi = "Restoran Menüsü";
+
+$kategoriler = [];
+$kategoriUrunleri = [];
 $menuler = [];
 $menuUrunleri = [];
-$hata = "";
 
 try {
 
-    // URL üzerinden restoran ID'sini al.
+    // QR bağlantısından restoran ID'sini al.
     $restoran_id = filter_input(
         INPUT_GET,
         "restoran_id",
@@ -20,7 +25,63 @@ try {
         throw new InvalidArgumentException("Geçersiz restoran bilgisi.");
     }
 
-    // Yalnızca seçilen restorana ait aktif menüleri getir.
+    // Restoran bilgilerini getir.
+    $restoranSorgu = $db->prepare("
+        SELECT restoran_adi
+        FROM restoranlar
+        WHERE id = ?
+        LIMIT 1
+    ");
+
+    $restoranSorgu->execute([$restoran_id]);
+
+    $restoran = $restoranSorgu->fetch(PDO::FETCH_ASSOC);
+
+    if (!$restoran) {
+        throw new InvalidArgumentException("Restoran bulunamadı.");
+    }
+
+    $restoran_adi = $restoran["restoran_adi"];
+
+    // Yalnızca bu restorana ait kategorileri getir.
+    $kategoriSorgu = $db->prepare("
+        SELECT id, kategori_adi
+        FROM kategoriler
+        WHERE restoran_id = ?
+        ORDER BY kategori_adi ASC
+    ");
+
+    $kategoriSorgu->execute([$restoran_id]);
+
+    $kategoriler = $kategoriSorgu->fetchAll(PDO::FETCH_ASSOC);
+
+    // Her kategorinin yalnızca ilgili restorana ait aktif ürünlerini getir.
+    $urunSorgu = $db->prepare("
+        SELECT
+            id,
+            urun_adi,
+            aciklama,
+            fiyat,
+            fotograf
+        FROM urunler
+        WHERE kategori_id = ?
+          AND restoran_id = ?
+          AND aktif = 1
+        ORDER BY urun_adi ASC
+    ");
+
+    foreach ($kategoriler as $kategori) {
+
+        $urunSorgu->execute([
+            $kategori["id"],
+            $restoran_id
+        ]);
+
+        $kategoriUrunleri[$kategori["id"]] =
+            $urunSorgu->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    // Yalnızca seçilen restorana ait aktif özel menüleri getir.
     $menuSorgu = $db->prepare("
         SELECT *
         FROM ozel_menuler
@@ -33,8 +94,8 @@ try {
 
     $menuler = $menuSorgu->fetchAll(PDO::FETCH_ASSOC);
 
-    // Yalnızca ilgili restorana ait aktif ürünleri getir.
-    $urunSorgu = $db->prepare("
+    // Özel menülerin ürünlerini getir.
+    $ozelMenuUrunSorgu = $db->prepare("
         SELECT
             u.id,
             u.urun_adi,
@@ -52,12 +113,13 @@ try {
 
     foreach ($menuler as $menu) {
 
-        $urunSorgu->execute([
-            $menu['id'],
+        $ozelMenuUrunSorgu->execute([
+            $menu["id"],
             $restoran_id
         ]);
 
-        $menuUrunleri[$menu['id']] = $urunSorgu->fetchAll(PDO::FETCH_ASSOC);
+        $menuUrunleri[$menu["id"]] =
+            $ozelMenuUrunSorgu->fetchAll(PDO::FETCH_ASSOC);
     }
 
 } catch (InvalidArgumentException $e) {
@@ -66,25 +128,29 @@ try {
 
 } catch (PDOException $e) {
 
-    error_log("Menü veritabanı hatası: " . $e->getMessage());
+    error_log("Müşteri menüsü veritabanı hatası: " . $e->getMessage());
 
     $hata = "Menü yüklenirken bir hata oluştu. Lütfen daha sonra tekrar deneyin.";
 }
 
+
+// Fiyat biçimlendirme.
 function tl($fiyat) {
     return number_format((float)$fiyat, 2, ',', '.') . ' TL';
 }
 
+
+// İndirimin geçerli olup olmadığını kontrol et.
 function indirimAktifMi($menu) {
 
-    $oran = (float)($menu['indirim_orani'] ?? 0);
+    $oran = (float)($menu["indirim_orani"] ?? 0);
 
     if ($oran <= 0) {
         return false;
     }
 
-    $baslangic = $menu['indirim_baslangic'] ?? null;
-    $bitis = $menu['indirim_bitis'] ?? null;
+    $baslangic = $menu["indirim_baslangic"] ?? null;
+    $bitis = $menu["indirim_bitis"] ?? null;
 
     if (empty($baslangic) && empty($bitis)) {
         return true;
@@ -100,32 +166,55 @@ function indirimAktifMi($menu) {
         && $simdi <= strtotime($bitis);
 }
 
-function fotografUrlGecerliMi($url) {
 
-    if (empty($url)) {
-        return false;
+// Ürün görselinin adresini düzenle.
+function fotografYolu($yol) {
+
+    if (empty($yol)) {
+        return "";
     }
 
-    $url = trim($url);
+    $yol = trim(str_replace("\\", "/", $yol));
 
-    if (!filter_var($url, FILTER_VALIDATE_URL)) {
-        return false;
+    // İnternet üzerindeki görseller.
+    if (filter_var($yol, FILTER_VALIDATE_URL)) {
+
+        $scheme = strtolower(parse_url($yol, PHP_URL_SCHEME) ?? '');
+
+        if (in_array($scheme, ["http", "https"], true)) {
+            return $yol;
+        }
+
+        return "";
     }
 
-    $scheme = strtolower(parse_url($url, PHP_URL_SCHEME) ?? '');
+    // Yerel görseller.
+    $yol = ltrim($yol, "/");
 
-    return in_array($scheme, ['http', 'https'], true);
+    if (strpos($yol, "uploads/") === 0) {
+        return $yol;
+    }
+
+    return "uploads/gorseller/" . $yol;
 }
+
 ?>
 
 <!DOCTYPE html>
 <html lang="tr">
+
 <head>
+
     <meta charset="UTF-8">
+
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Restoran Menüsü</title>
+
+    <title>
+        <?= htmlspecialchars($restoran_adi, ENT_QUOTES, 'UTF-8') ?> - Menü
+    </title>
 
     <style>
+
         * {
             box-sizing: border-box;
         }
@@ -142,40 +231,24 @@ function fotografUrlGecerliMi($url) {
             color: white;
             padding: 25px 5%;
             display: flex;
-            justify-content: space-between;
+            justify-content: center;
             align-items: center;
-            gap: 15px;
-            flex-wrap: wrap;
+            text-align: center;
             border-bottom: 4px solid #c49a58;
             box-shadow: 0 5px 20px rgba(70,0,15,0.18);
         }
 
         header h1 {
             margin: 0;
-            font-size: 27px;
+            font-size: 29px;
             letter-spacing: 0.5px;
+            overflow-wrap: anywhere;
         }
 
         header p {
-            margin: 6px 0 0;
+            margin: 8px 0 0;
             color: #ead5bd;
             font-size: 14px;
-        }
-
-        .panel-buton {
-            background: white;
-            color: #650017;
-            padding: 12px 17px;
-            border-radius: 7px;
-            text-decoration: none;
-            font-weight: bold;
-            transition: 0.3s;
-            white-space: nowrap;
-        }
-
-        .panel-buton:hover {
-            background: #c49a58;
-            color: white;
         }
 
         .container {
@@ -185,78 +258,40 @@ function fotografUrlGecerliMi($url) {
         }
 
         .sayfa-aciklama {
-            margin-bottom: 22px;
+            margin-bottom: 25px;
             color: #76665d;
             line-height: 1.5;
         }
 
         .sayfa-aciklama h2 {
             color: #800020;
-            font-size: 22px;
+            font-size: 23px;
             margin: 0 0 7px;
         }
 
-        .menu-kart {
+        .bolum-baslik {
+            color: #650017;
+            font-size: 22px;
+            margin: 35px 0 17px;
+            padding-bottom: 10px;
+            border-bottom: 2px solid #c49a58;
+        }
+
+        .kategori-kart {
             background: white;
-            padding: 18px;
-            margin-bottom: 20px;
+            padding: 20px;
+            margin-bottom: 22px;
             border-radius: 11px;
             border-top: 4px solid #800020;
             box-shadow: 0 5px 18px rgba(75,20,30,0.08);
         }
 
-        .menu-baslik {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            width: auto;
-            min-width: 145px;
-            max-width: 100%;
-            padding: 9px 18px;
-            margin: 0 0 14px;
-            background: #800020;
-            color: white;
-            border-radius: 6px;
-            font-size: 16px;
-            font-weight: bold;
-            line-height: 1.3;
-            border: none;
-        }
-
-        .menu-fiyat {
-            margin: 10px 0 16px;
+        .kategori-baslik {
             color: #800020;
-            font-size: 22px;
-            font-weight: bold;
-        }
-
-        .eski-fiyat {
-            color: #888;
-            text-decoration: line-through;
-            font-size: 15px;
-            margin-right: 7px;
-        }
-
-        .indirim {
-            display: inline-block;
-            padding: 5px 9px;
-            background: #800020;
-            color: white;
-            border-radius: 5px;
-            font-size: 12px;
-            font-weight: bold;
-        }
-
-        .indirim-tarih {
-            color: #806f65;
-            font-size: 13px;
-            margin: -7px 0 15px;
-        }
-
-        .icerik-baslik {
-            color: #650017;
-            font-size: 16px;
-            margin: 16px 0 12px;
+            font-size: 21px;
+            margin: 0 0 17px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid #eee1d7;
         }
 
         .urunler {
@@ -328,9 +363,73 @@ function fotografUrlGecerliMi($url) {
             font-weight: bold;
         }
 
+        .menu-kart {
+            background: white;
+            padding: 18px;
+            margin-bottom: 20px;
+            border-radius: 11px;
+            border-top: 4px solid #800020;
+            box-shadow: 0 5px 18px rgba(75,20,30,0.08);
+        }
+
+        .menu-baslik {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: auto;
+            min-width: 145px;
+            max-width: 100%;
+            padding: 9px 18px;
+            margin: 0 0 14px;
+            background: #800020;
+            color: white;
+            border-radius: 6px;
+            font-size: 16px;
+            font-weight: bold;
+            line-height: 1.3;
+            border: none;
+        }
+
+        .menu-fiyat {
+            margin: 10px 0 16px;
+            color: #800020;
+            font-size: 22px;
+            font-weight: bold;
+        }
+
+        .eski-fiyat {
+            color: #888;
+            text-decoration: line-through;
+            font-size: 15px;
+            margin-right: 7px;
+        }
+
+        .indirim {
+            display: inline-block;
+            padding: 5px 9px;
+            background: #800020;
+            color: white;
+            border-radius: 5px;
+            font-size: 12px;
+            font-weight: bold;
+        }
+
+        .indirim-tarih {
+            color: #806f65;
+            font-size: 13px;
+            margin: -7px 0 15px;
+        }
+
+        .icerik-baslik {
+            color: #650017;
+            font-size: 16px;
+            margin: 16px 0 12px;
+        }
+
         .mesaj {
             background: white;
             padding: 25px 18px;
+            margin-bottom: 20px;
             border-radius: 10px;
             border-top: 4px solid #800020;
             box-shadow: 0 5px 18px rgba(75,20,30,0.08);
@@ -366,12 +465,7 @@ function fotografUrlGecerliMi($url) {
             }
 
             header h1 {
-                font-size: 22px;
-            }
-
-            .panel-buton {
-                width: 100%;
-                text-align: center;
+                font-size: 23px;
             }
 
             .container {
@@ -379,15 +473,13 @@ function fotografUrlGecerliMi($url) {
                 padding: 0 13px;
             }
 
-            .menu-kart {
+            .kategori-kart {
                 padding: 15px;
                 margin-bottom: 17px;
             }
 
-            .menu-baslik {
-                min-width: 130px;
-                padding: 8px 14px;
-                font-size: 15px;
+            .kategori-baslik {
+                font-size: 19px;
             }
 
             .urunler {
@@ -410,6 +502,10 @@ function fotografUrlGecerliMi($url) {
                 font-size: 15px;
             }
 
+            .menu-kart {
+                padding: 15px;
+            }
+
             .menu-fiyat {
                 font-size: 20px;
             }
@@ -422,181 +518,381 @@ function fotografUrlGecerliMi($url) {
                 width: 75px;
                 height: 75px;
             }
+
         }
+
     </style>
+
 </head>
 
 <body>
 
 <header>
+
     <div>
-        <h1>Restoran Menümüz</h1>
-        <p>Lezzetlerimizi keşfedin</p>
+
+        <h1>
+            <?= htmlspecialchars($restoran_adi, ENT_QUOTES, 'UTF-8') ?>
+        </h1>
+
+        <p>Menümüze hoş geldiniz. Lezzetlerimizi keşfedin.</p>
+
     </div>
 
-    <a href="admin/restoran_paneli.php" class="panel-buton">
-        Restoran Paneline Dön
-    </a>
 </header>
 
-<main class="container">
 
-    <div class="sayfa-aciklama">
-        <h2>Menülerimiz</h2>
-        <p>Özenle hazırlanan menülerimizi ve lezzetlerimizi inceleyebilirsiniz.</p>
-    </div>
+<main class="container">
 
     <?php if ($hata !== ""): ?>
 
         <div class="mesaj">
+
             <h2>Menü görüntülenemiyor.</h2>
-            <p><?= htmlspecialchars($hata, ENT_QUOTES, 'UTF-8') ?></p>
-        </div>
 
-    <?php elseif (empty($menuler)): ?>
+            <p>
+                <?= htmlspecialchars($hata, ENT_QUOTES, 'UTF-8') ?>
+            </p>
 
-        <div class="mesaj">
-            <h2>Henüz özel menü bulunmuyor.</h2>
-            <p>Menülerimiz hazırlandığında burada görüntülenecek.</p>
         </div>
 
     <?php else: ?>
 
-        <?php foreach ($menuler as $menu): ?>
+        <div class="sayfa-aciklama">
 
-            <?php
-            $urunler = $menuUrunleri[$menu['id']] ?? [];
+            <h2>Menümüz</h2>
 
-            $indirimVar = indirimAktifMi($menu);
+            <p>
+                Özenle hazırlanan yiyecek ve içeceklerimizi inceleyebilirsiniz.
+            </p>
 
-            $normalFiyat = (float)$menu['menu_fiyati'];
-            $indirimOrani = (float)$menu['indirim_orani'];
+        </div>
 
-            $gosterilenFiyat = $indirimVar
-                ? $normalFiyat * (1 - $indirimOrani / 100)
-                : $normalFiyat;
-            ?>
 
-            <section class="menu-kart">
+        <!-- NORMAL KATEGORİLER VE ÜRÜNLER -->
 
-                <h2 class="menu-baslik">
-                    <?= htmlspecialchars($menu['menu_adi'], ENT_QUOTES, 'UTF-8') ?>
-                </h2>
+        <?php if (!empty($kategoriler)): ?>
 
-                <?php if ($indirimVar): ?>
+            <h2 class="bolum-baslik">Yiyecek ve İçeceklerimiz</h2>
 
-                    <p>
-                        <span class="eski-fiyat">
+            <?php foreach ($kategoriler as $kategori): ?>
+
+                <?php
+                $urunler = $kategoriUrunleri[$kategori["id"]] ?? [];
+                ?>
+
+                <section class="kategori-kart">
+
+                    <h3 class="kategori-baslik">
+
+                        <?= htmlspecialchars(
+                            $kategori["kategori_adi"],
+                            ENT_QUOTES,
+                            'UTF-8'
+                        ) ?>
+
+                    </h3>
+
+
+                    <?php if (!empty($urunler)): ?>
+
+                        <div class="urunler">
+
+                            <?php foreach ($urunler as $urun): ?>
+
+                                <?php
+                                $fotograf = fotografYolu($urun["fotograf"] ?? "");
+                                ?>
+
+                                <article class="urun-kart">
+
+                                    <?php if ($fotograf !== ""): ?>
+
+                                        <img
+                                            class="urun-resim"
+                                            src="<?= htmlspecialchars($fotograf, ENT_QUOTES, 'UTF-8') ?>"
+                                            alt="<?= htmlspecialchars($urun["urun_adi"], ENT_QUOTES, 'UTF-8') ?>"
+                                            loading="lazy"
+                                            onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"
+                                        >
+
+                                        <div class="urun-resim-yok" style="display:none;">
+                                            📷
+                                        </div>
+
+                                    <?php else: ?>
+
+                                        <div class="urun-resim-yok">
+                                            📷
+                                        </div>
+
+                                    <?php endif; ?>
+
+
+                                    <div class="urun-bilgi">
+
+                                        <h3>
+                                            <?= htmlspecialchars(
+                                                $urun["urun_adi"],
+                                                ENT_QUOTES,
+                                                'UTF-8'
+                                            ) ?>
+                                        </h3>
+
+                                        <?php if (!empty($urun["aciklama"])): ?>
+
+                                            <p class="aciklama">
+                                                <?= htmlspecialchars(
+                                                    $urun["aciklama"],
+                                                    ENT_QUOTES,
+                                                    'UTF-8'
+                                                ) ?>
+                                            </p>
+
+                                        <?php endif; ?>
+
+                                        <p class="fiyat">
+                                            <?= tl($urun["fiyat"]) ?>
+                                        </p>
+
+                                    </div>
+
+                                </article>
+
+                            <?php endforeach; ?>
+
+                        </div>
+
+                    <?php else: ?>
+
+                        <p>Bu kategoride henüz aktif ürün bulunmuyor.</p>
+
+                    <?php endif; ?>
+
+                </section>
+
+            <?php endforeach; ?>
+
+        <?php else: ?>
+
+            <div class="mesaj">
+
+                <h2>Henüz kategori bulunmuyor.</h2>
+
+                <p>Ürünlerimiz eklendiğinde burada görüntülenecek.</p>
+
+            </div>
+
+        <?php endif; ?>
+
+
+        <!-- ÖZEL MENÜLER -->
+
+        <?php if (!empty($menuler)): ?>
+
+            <h2 class="bolum-baslik">Özel Menülerimiz</h2>
+
+            <?php foreach ($menuler as $menu): ?>
+
+                <?php
+
+                $urunler = $menuUrunleri[$menu["id"]] ?? [];
+
+                $indirimVar = indirimAktifMi($menu);
+
+                $normalFiyat = (float)$menu["menu_fiyati"];
+
+                $indirimOrani = (float)$menu["indirim_orani"];
+
+                $gosterilenFiyat = $indirimVar
+                    ? $normalFiyat * (1 - $indirimOrani / 100)
+                    : $normalFiyat;
+
+                ?>
+
+                <section class="menu-kart">
+
+                    <h2 class="menu-baslik">
+
+                        <?= htmlspecialchars(
+                            $menu["menu_adi"],
+                            ENT_QUOTES,
+                            'UTF-8'
+                        ) ?>
+
+                    </h2>
+
+
+                    <?php if ($indirimVar): ?>
+
+                        <p>
+
+                            <span class="eski-fiyat">
+                                <?= tl($normalFiyat) ?>
+                            </span>
+
+                            <span class="indirim">
+                                %<?= rtrim(
+                                    rtrim(
+                                        number_format($indirimOrani, 2, '.', ''),
+                                        '0'
+                                    ),
+                                    '.'
+                                ) ?> indirim
+                            </span>
+
+                        </p>
+
+                        <p class="menu-fiyat">
+                            <?= tl($gosterilenFiyat) ?>
+                        </p>
+
+
+                        <?php if (
+                            !empty($menu["indirim_baslangic"])
+                            && !empty($menu["indirim_bitis"])
+                        ): ?>
+
+                            <p class="indirim-tarih">
+
+                                İndirim geçerlilik tarihi:
+
+                                <?= date(
+                                    'd.m.Y H:i',
+                                    strtotime($menu["indirim_baslangic"])
+                                ) ?>
+
+                                -
+
+                                <?= date(
+                                    'd.m.Y H:i',
+                                    strtotime($menu["indirim_bitis"])
+                                ) ?>
+
+                            </p>
+
+                        <?php endif; ?>
+
+
+                    <?php else: ?>
+
+                        <p class="menu-fiyat">
                             <?= tl($normalFiyat) ?>
-                        </span>
-
-                        <span class="indirim">
-                            %<?= rtrim(rtrim(number_format($indirimOrani, 2, '.', ''), '0'), '.') ?> indirim
-                        </span>
-                    </p>
-
-                    <p class="menu-fiyat">
-                        <?= tl($gosterilenFiyat) ?>
-                    </p>
-
-                    <?php if (!empty($menu['indirim_baslangic']) && !empty($menu['indirim_bitis'])): ?>
-
-                        <p class="indirim-tarih">
-                            İndirim geçerlilik tarihi:
-                            <?= date('d.m.Y H:i', strtotime($menu['indirim_baslangic'])) ?>
-                            -
-                            <?= date('d.m.Y H:i', strtotime($menu['indirim_bitis'])) ?>
                         </p>
 
                     <?php endif; ?>
 
-                <?php else: ?>
 
-                    <p class="menu-fiyat">
-                        <?= tl($normalFiyat) ?>
-                    </p>
+                    <?php if (!empty($urunler)): ?>
 
-                <?php endif; ?>
+                        <h3 class="icerik-baslik">Menü İçeriği</h3>
 
-                <?php if (!empty($urunler)): ?>
+                        <div class="urunler">
 
-                    <h3 class="icerik-baslik">Menü İçeriği</h3>
-
-                    <div class="urunler">
-
-                        <?php foreach ($urunler as $urun): ?>
-
-                            <article class="urun-kart">
+                            <?php foreach ($urunler as $urun): ?>
 
                                 <?php
-                                $fotografUrl = $urun['fotograf'] ?? '';
+                                $fotograf = fotografYolu($urun["fotograf"] ?? "");
                                 ?>
 
-                                <?php if (fotografUrlGecerliMi($fotografUrl)): ?>
+                                <article class="urun-kart">
 
-                                    <img
-                                        class="urun-resim"
-                                        src="<?= htmlspecialchars(trim($fotografUrl), ENT_QUOTES, 'UTF-8') ?>"
-                                        alt="<?= htmlspecialchars($urun['urun_adi'], ENT_QUOTES, 'UTF-8') ?>"
-                                        loading="lazy"
-                                        onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"
-                                    >
+                                    <?php if ($fotograf !== ""): ?>
 
-                                    <div class="urun-resim-yok" style="display:none;">
-                                        📷
-                                    </div>
+                                        <img
+                                            class="urun-resim"
+                                            src="<?= htmlspecialchars($fotograf, ENT_QUOTES, 'UTF-8') ?>"
+                                            alt="<?= htmlspecialchars($urun["urun_adi"], ENT_QUOTES, 'UTF-8') ?>"
+                                            loading="lazy"
+                                            onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"
+                                        >
 
-                                <?php else: ?>
+                                        <div class="urun-resim-yok" style="display:none;">
+                                            📷
+                                        </div>
 
-                                    <div class="urun-resim-yok">
-                                        📷
-                                    </div>
+                                    <?php else: ?>
 
-                                <?php endif; ?>
-
-                                <div class="urun-bilgi">
-
-                                    <h3>
-                                        <?= htmlspecialchars($urun['urun_adi'], ENT_QUOTES, 'UTF-8') ?>
-                                    </h3>
-
-                                    <?php if (!empty($urun['aciklama'])): ?>
-
-                                        <p class="aciklama">
-                                            <?= htmlspecialchars($urun['aciklama'], ENT_QUOTES, 'UTF-8') ?>
-                                        </p>
+                                        <div class="urun-resim-yok">
+                                            📷
+                                        </div>
 
                                     <?php endif; ?>
 
-                                    <p class="fiyat">
-                                        <?= tl($urun['fiyat']) ?>
-                                    </p>
 
-                                </div>
+                                    <div class="urun-bilgi">
 
-                            </article>
+                                        <h3>
+                                            <?= htmlspecialchars(
+                                                $urun["urun_adi"],
+                                                ENT_QUOTES,
+                                                'UTF-8'
+                                            ) ?>
+                                        </h3>
 
-                        <?php endforeach; ?>
 
-                    </div>
+                                        <?php if (!empty($urun["aciklama"])): ?>
 
-                <?php else: ?>
+                                            <p class="aciklama">
+                                                <?= htmlspecialchars(
+                                                    $urun["aciklama"],
+                                                    ENT_QUOTES,
+                                                    'UTF-8'
+                                                ) ?>
+                                            </p>
 
-                    <p>Bu menüye bağlı aktif ürün bulunmuyor.</p>
+                                        <?php endif; ?>
 
-                <?php endif; ?>
 
-            </section>
+                                        <p class="fiyat">
+                                            <?= tl($urun["fiyat"]) ?>
+                                        </p>
 
-        <?php endforeach; ?>
+                                    </div>
+
+                                </article>
+
+                            <?php endforeach; ?>
+
+                        </div>
+
+                    <?php else: ?>
+
+                        <p>Bu menüye bağlı aktif ürün bulunmuyor.</p>
+
+                    <?php endif; ?>
+
+                </section>
+
+            <?php endforeach; ?>
+
+        <?php endif; ?>
+
+
+        <?php if (empty($kategoriler) && empty($menuler)): ?>
+
+            <div class="mesaj">
+
+                <h2>Menümüz henüz hazır değil.</h2>
+
+                <p>Ürünlerimiz ve menülerimiz eklendiğinde burada görüntülenecek.</p>
+
+            </div>
+
+        <?php endif; ?>
+
 
     <?php endif; ?>
 
 </main>
 
+
 <footer>
+
     <p>Afiyet olsun!</p>
+
 </footer>
 
 </body>
+
 </html>

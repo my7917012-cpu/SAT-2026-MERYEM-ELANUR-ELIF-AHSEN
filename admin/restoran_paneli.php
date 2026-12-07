@@ -1,4 +1,3 @@
-
 <?php
 session_start();
 
@@ -183,7 +182,7 @@ header p {
     color: white;
 }
 
-/* ALT BÖLÜM */
+/* MOBİL UYUMLULUK */
 
 @media (max-width: 600px) {
 
@@ -251,6 +250,12 @@ header p {
             <h2>Menüleri Yönet</h2>
             <p>Yeni menü oluşturun veya mevcut menülerinizi yönetin.</p>
             <a class="buton" href="menu_yonet.php">Menüleri Yönet</a>
+        </div>
+
+        <div class="kart">
+            <h2>Stok Yönetimi</h2>
+            <p>Malzeme stoklarınızı, alış maliyetlerinizi, giderlerinizi ve kâr-zarar durumunuzu takip edin.</p>
+            <a class="buton" href="stok_yonetimi.php">Stokları Yönet</a>
         </div>
 
         <div class="kart">
