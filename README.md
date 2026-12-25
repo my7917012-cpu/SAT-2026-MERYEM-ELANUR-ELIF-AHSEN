@@ -198,35 +198,35 @@ Projenin farklı bölümlerine ait ekran görüntüleri aşağıda yer almaktad�
 
 ### 1. Yönetici Giriş Ekranı
 
-<!-- Yönetici giriş ekranı görseli buraya eklenecek -->
+![Yönetici Giriş Ekranı](screenshots/admin-giris.png)
 
 ### 2. Yönetici Paneli
 
-<!-- Yönetici paneli görseli buraya eklenecek -->
+![Yönetici Paneli](screenshots/admin-panel.png)
 
 ### 3. Restoran Sahibi Giriş Ekranı
 
-<!-- Restoran sahibi giriş ekranı görseli buraya eklenecek -->
+![Restoran Sahibi Giriş Ekranı](screenshots/restoran-giris.png)
 
 ### 4. Restoran Başvuru Ekranı
 
-<!-- Restoran başvuru ekranı görseli buraya eklenecek -->
+![Restoran Başvuru Ekranı](screenshots/restoran-basvuru.png)
 
 ### 5. Kategori ve Ürün İşlemleri
 
-<!-- Kategori ve ürün işlemleri görseli buraya eklenecek -->
+![Kategori ve Ürün İşlemleri](screenshots/kategori-urun.png)
 
 ### 6. Görsel Havuzu
 
-<!-- Görsel havuzu görseli buraya eklenecek -->
+![Görsel Havuzu](screenshots/gorsel-havuzu.png)
 
 ### 7. Stok İşlemleri
 
-<!-- Stok işlemleri görseli buraya eklenecek -->
+![Stok İşlemleri](screenshots/stok-islemleri.png)
 
 ### 8. Müşteri Ekranı
 
-<!-- Müşteri ekranı görseli buraya eklenecek -->
+![Müşteri Ekranı](screenshots/musteri-ekrani.png)
 
 ## Proje Dosyaları
 
